@@ -1,5 +1,6 @@
 //! Settings: a plain key=value file next to the exe.
 use crate::common::*;
+use crate::log;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, RwLock};
 use windows::Win32::Storage::FileSystem::*;
@@ -125,6 +126,17 @@ impl Settings {
         s.disk_limit_gb = s.disk_limit_gb.clamp(1, 100000);
         if s.gallery_dir.is_empty() { s.gallery_dir = Self::default().gallery_dir }
         if s.temp_dir.is_empty() { s.temp_dir = Self::default().temp_dir }
+        s
+    }
+    /// Loads the settings and writes down the ones that aren't in the file yet, so that a later version with other defaults doesn't
+    /// change them. `before`: the program an update replaced, if there is one.
+    pub fn settle(path: &str, before: &str) -> Self {
+        let mut s = Self::load(path);
+        let had = std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned());
+        // Until 1.0.3 there was no file before the first change, and these two were the other way round.
+        if had.is_err() && crate::update::file_version(before).is_some_and(|v| crate::update::newer("1.0.3", &v)) { (s.desktop_capture, s.overlay) = (true, false) }
+        let had = had.unwrap_or_default();
+        if s.clone().fields().iter().any(|(k, _)| !had.lines().any(|l| l.split_once('=').is_some_and(|(n, _)| n == *k))) && !s.save(path) { log!("settings: can't write {path}") }
         s
     }
     pub fn save(&self, path: &str) -> bool {

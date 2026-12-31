@@ -94,12 +94,14 @@ fn install(p: &Plan) -> std::result::Result<(), String> {
     let fresh = format!("{}\\simple clips.new.exe", p.dir);
     std::fs::write(&fresh, &bytes).map_err(|_| no(()))?;
     let keep = earlier(p);
+    let ini = format!("{}\\settings.ini", p.dir);
+    if keep.is_none() && attributes(&exe).is_some() { Settings::settle(&ini, &exe); }
     let swapped = quit_running(p).and_then(|_| {
         for _ in 0..50 { if unsafe { MoveFileExW(&w(&fresh), &w(&exe), MOVEFILE_REPLACE_EXISTING) }.is_ok() { return Ok(()) } sleep(100) } // a virus scanner may be reading it
         Err(format!("Can't replace {exe}"))
     });
     if swapped.is_err() { _ = delete_file(&fresh); return swapped }
-    if let Some(d) = keep { _ = std::fs::copy(format!("{d}\\settings.ini"), format!("{}\\settings.ini", p.dir)); }
+    if let Some(d) = keep { _ = std::fs::copy(format!("{d}\\settings.ini"), &ini); }
     _ = std::fs::write(format!("{}\\licenses.txt", p.dir), concat!("simple clips uses RNNoise for noise suppression:\r\n\r\n", include_str!("../third_party/rnnoise/COPYING")));
     let bad = |e: Error| format!("Installed, but the shortcut couldn't be made ({})", Hr(&e));
     link(&menu_link(&p.name), &exe).map_err(bad)?;

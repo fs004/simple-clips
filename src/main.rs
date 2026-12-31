@@ -64,6 +64,7 @@ fn main() { unsafe {
         return;
     }
     if cmd == Some(Cmd::Quit) { return }
+    let set = settings::Settings::settle(&config, &update::old_exe());
     _ = delete_file(&update::old_exe()); // left behind by an update, or when build.ps1 replaced a running copy
     let _com = Com::sta();
     _ = MFStartup(MF_VERSION, MFSTARTUP_LITE);
@@ -76,7 +77,7 @@ fn main() { unsafe {
         if r != 0 { r = f(GetCurrentProcess(), 3) }
         log!("start: gpu class 0x{r:08x}");
     }
-    settings::set_settings(settings::Settings::load(&config));
+    settings::set_settings(set);
     app::run(class, config, cmd);
     _ = MFShutdown();
 } }

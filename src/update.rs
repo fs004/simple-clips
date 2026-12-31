@@ -36,7 +36,7 @@ pub fn state() -> State { lock(&STATE).clone() }
 fn set(s: State) { *lock(&STATE) = s; post(main_window(), WM_APP_REDRAW, 0, 0); }
 
 fn parts(v: &str) -> Option<[u32; 3]> { let mut o = [0; 3]; let v = v.trim().trim_start_matches(['v', 'V']); for (i, p) in v.split('.').enumerate() { *o.get_mut(i)? = p.parse().ok()? } Some(o) }
-fn newer(v: &str, than: &str) -> bool { match (parts(v), parts(than)) { (Some(a), Some(b)) => a > b, _ => false } }
+pub fn newer(v: &str, than: &str) -> bool { match (parts(v), parts(than)) { (Some(a), Some(b)) => a > b, _ => false } }
 
 struct Net(*mut core::ffi::c_void);
 impl Drop for Net { fn drop(&mut self) { if !self.0.is_null() { unsafe { _ = WinHttpCloseHandle(self.0) } } } }
@@ -107,7 +107,7 @@ pub fn check(asked: bool) {
     });
 }
 
-fn file_version(p: &str) -> Option<String> { unsafe {
+pub fn file_version(p: &str) -> Option<String> { unsafe {
     let n = GetFileVersionInfoSizeW(&w(p), None);
     let mut b = vec![0u8; n as usize];
     GetFileVersionInfoW(&w(p), None, n, b.as_mut_ptr() as _).ok()?;
