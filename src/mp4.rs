@@ -106,7 +106,7 @@ fn write_ftyp(o: &mut Boxes, c: &StreamConfig) { o.open("ftyp", |o| { o.str("mp4
 fn write_moov(o: &mut Boxes, tracks: &[Track], c: &StreamConfig, base: u64) {
     let ft = unsafe { GetSystemTimeAsFileTime() };
     let now = (((ft.dwHighDateTime as u64) << 32 | ft.dwLowDateTime as u64) / HNS as u64 - 9561628800) as u32; // 1601 -> 1904
-    let dur = (tracks[0].total * 1000 / tracks[0].scale as u64) as u32;
+    let dur = (tracks[0].total * 1000).div_ceil(tracks[0].scale as u64) as u32;
     o.open("moov", |o| {
         o.full("mvhd", 0, |o| { for v in [now, now, 1000, dur, 0x10000] { o.u32(v) } o.u16(0x100); o.zero(10); o.matrix(); o.zero(24); o.u32(tracks.len() as u32 + 1) });
         for (i, t) in tracks.iter().enumerate() { write_track(o, t, i + 1, c, base, now, dur) }

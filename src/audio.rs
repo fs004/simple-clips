@@ -6,6 +6,7 @@
 //! quiet, vanishes or drifts never shifts the other one, or the video. All volume controls are plain multiplication on our
 //! copy of the samples: IAudioEndpointVolume is deliberately not used anywhere in this program.
 use crate::common::*;
+use crate::games::{Target, target};
 use crate::log;
 use crate::mp4::{REC, Reader};
 use crate::ring::{Packet, RING, Segment, StreamConfig};
@@ -69,11 +70,14 @@ impl Timeline {
     fn clear(&mut self) { self.b.fill(0.); self.end = -1 }
 }
 
-struct Source { loopback: bool, want: String, open_id: String, is_default: bool, en: Option<IMMDeviceEnumerator>, dev: Option<(IAudioClient, IAudioCaptureClient)>, pos: i64, retry: i64, check: i64, buf: Vec<f32> }
+struct Source { loopback: bool, /** Only this program, if not 0 */ app: u32, /** The one that can't be recorded alone */ no_app: u32, tap: Option<Tap>, /** How far the time stamps are off, smoothed */ off: f64, want: String, open_id: String, is_default: bool, en: Option<IMMDeviceEnumerator>, dev: Option<(IAudioClient, IAudioCaptureClient)>, pos: i64, retry: i64, check: i64, buf: Vec<f32> }
 impl Source {
-    fn new(loopback: bool) -> Self { Self { loopback, want: String::new(), open_id: String::new(), is_default: false, en: None, dev: None, pos: -1, retry: 0, check: 0, buf: vec![] } }
-    fn close(&mut self) { if let Some((c, _)) = self.dev.take() { unsafe { _ = c.Stop() } } self.pos = -1 }
+    fn new(loopback: bool) -> Self { Self { loopback, app: 0, no_app: 0, tap: None, off: 0., want: String::new(), open_id: String::new(), is_default: false, en: None, dev: None, pos: -1, retry: 0, check: 0, buf: vec![] } }
+    fn close(&mut self) { if let Some((c, _)) = self.dev.take() { unsafe { _ = c.Stop() } } self.tap = None; self.pos = -1 }
+    fn is_open(&self) -> bool { self.dev.is_some() || self.tap.is_some() }
     fn choose(&mut self, id: &str) { if self.want != id { self.want = id.into(); self.close(); self.retry = 0 } }
+    /// 0: everything the speakers get.
+    fn choose_app(&mut self, pid: u32) { let pid = if pid == self.no_app { 0 } else { pid }; if self.app != pid { self.app = pid; self.close(); self.retry = 0 } }
     fn wanted(&self) -> Option<IMMDevice> { unsafe {
         if self.want.is_empty() { return None }
         let d = self.en.as_ref()?.GetDevice(&w(&self.want)).ok()?;
@@ -83,6 +87,12 @@ impl Source {
     fn id(d: &IMMDevice) -> String { unsafe { d.GetId() }.map(take_text).unwrap_or_default() }
     fn open(&mut self) -> Result<()> { unsafe {
         if self.en.is_none() { self.en = Some(CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?) }
+        if self.app != 0 {
+            match Tap::open(self.app, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE) {
+                Ok(t) => { (self.tap, self.is_default, self.off) = (Some(t), false, 0.); self.open_id.clear(); log!("audio: only the game's sound"); return Ok(()) }
+                Err(e) => { log!("audio: can't record the game alone, recording everything {}", Hr(&e)); (self.no_app, self.app) = (self.app, 0) }
+            }
+        }
         let chosen = self.wanted();
         self.is_default = chosen.is_none(); // chosen device unplugged: use the default until it returns
         let d = match chosen { Some(d) => d, None => self.default()? };
@@ -103,7 +113,7 @@ impl Source {
             self.check = t + 2 * HNS;
             if self.is_default && (self.wanted().is_some() || self.default().map(|d| Self::id(&d)).unwrap_or_default() != self.open_id) { self.close(); self.retry = 0 }
         }
-        if self.dev.is_none() {
+        if !self.is_open() {
             if t < self.retry { return None }
             if let Err(e) = self.open() { self.close(); self.retry = t + 2 * HNS; return Some(Err(e)) }
         }
@@ -112,6 +122,18 @@ impl Source {
         Some(r)
     }
     fn read(&mut self, epoch: i64, sink: &mut impl FnMut(i64, &[f32])) -> Result<()> { unsafe {
+        if let Some(t) = &self.tap {
+            for (qpc, s) in t.take()? { // without gaps, but its stamps jump about by up to 20 ms
+                let exact = (qpc - epoch) * 6 / 1250 - LATE;
+                if self.pos < 0 || (exact - self.pos).abs() > RATE / 10 { self.pos = exact; self.off = 0. }
+                self.off += ((exact - self.pos) as f64 - self.off) * 0.02;
+                let mut skip = 0;
+                if self.off > RATE as f64 / 125. { self.pos += 1 } else if self.off < RATE as f64 / -125. { skip = 1 }
+                sink(self.pos, &s[(skip * 2).min(s.len())..]);
+                self.pos += (s.len() / 2 - skip.min(s.len() / 2)) as i64;
+            }
+            return Ok(());
+        }
         let Some((_, cap)) = &self.dev else { return Ok(()) };
         while cap.GetNextPacketSize()? > 0 {
             let (mut n, mut p, mut fl, mut qpc) = (0u32, std::ptr::null_mut(), 0u32, 0u64);
@@ -133,51 +155,91 @@ impl Source {
 
 /// The same sound without our own, from Windows' process loopback. It is sample for sample what `Source` gets, only stamped a little
 /// later, but it covers every device and not just the chosen one. So it only runs, and stands in, while a sound of ours plays.
-struct Clean { c: IAudioClient, cap: IAudioCaptureClient, since: i64, s: Vec<f32>, stamps: Vec<i64>, /** Position of the first sample */ base: i64 }
+struct Clean { tap: Tap, since: i64, s: Vec<f32>, stamps: Vec<i64>, /** Position of the first sample */ base: i64 }
 #[implement(IActivateAudioInterfaceCompletionHandler)]
 struct Activated(std::sync::mpsc::Sender<()>);
 impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl { fn ActivateCompleted(&self, _: Ref<'_, IActivateAudioInterfaceAsyncOperation>) -> Result<()> { _ = self.0.send(()); Ok(()) } }
-impl Clean {
-    /// How much later it is stamped, unless the sound itself tells.
-    const LATE: i64 = 781;
-    fn open() -> Result<Self> { unsafe {
-        let mut a = AUDIOCLIENT_ACTIVATION_PARAMS { ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, ..Default::default() };
-        a.Anonymous.ProcessLoopbackParams = AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS { TargetProcessId: GetCurrentProcessId(), ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE };
-        let mut v = std::mem::ManuallyDrop::new(PROPVARIANT::default()); // it points to `a`, which isn't its to free
-        let i = &mut *v.Anonymous.Anonymous;
-        i.vt = VT_BLOB;
-        i.Anonymous.blob = BLOB { cbSize: size_of_val(&a) as u32, pBlobData: &mut a as *mut _ as *mut u8 };
-        let (tx, rx) = std::sync::mpsc::channel();
-        let done: IActivateAudioInterfaceCompletionHandler = Activated(tx).into();
-        let op = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, &IAudioClient::IID, Some(&*v), &done)?;
-        if rx.recv_timeout(Duration::from_millis(300)).is_err() { return Err(E_FAIL.into()) }
-        let (mut hr, mut u) = (S_OK, None);
-        op.GetActivateResult(&mut hr, &mut u)?;
-        hr.ok()?;
-        let c: IAudioClient = u.ok_or(E_POINTER)?.cast()?;
-        let f = WAVEFORMATEX { wFormatTag: 3 /* float */, nChannels: 2, nSamplesPerSec: RATE as u32, nAvgBytesPerSec: RATE as u32 * 8, nBlockAlign: 8, wBitsPerSample: 32, cbSize: 0 };
-        c.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 10_000_000, 0, &f, None)?;
-        let cap = c.GetService()?;
-        c.Start()?;
-        Ok(Self { c, cap, since: now(), s: vec![], stamps: vec![], base: 0 })
-    } }
-    fn len(&self) -> i64 { self.s.len() as i64 / 2 }
-    fn read(&mut self, epoch: i64) -> Result<()> { unsafe {
-        while self.cap.GetNextPacketSize()? > 0 {
+/// What a program and those it started play, or everything else. Exactly the same samples as in a recording of the speakers.
+fn process_sound(pid: u32, mode: PROCESS_LOOPBACK_MODE, wake: HANDLE) -> Result<(IAudioClient, IAudioCaptureClient)> { unsafe {
+    let mut a = AUDIOCLIENT_ACTIVATION_PARAMS { ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, ..Default::default() };
+    a.Anonymous.ProcessLoopbackParams = AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS { TargetProcessId: pid, ProcessLoopbackMode: mode };
+    let mut v = std::mem::ManuallyDrop::new(PROPVARIANT::default()); // it points to `a`, which isn't its to free
+    let i = &mut *v.Anonymous.Anonymous;
+    i.vt = VT_BLOB;
+    i.Anonymous.blob = BLOB { cbSize: size_of_val(&a) as u32, pBlobData: &mut a as *mut _ as *mut u8 };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let done: IActivateAudioInterfaceCompletionHandler = Activated(tx).into();
+    let op = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, &IAudioClient::IID, Some(&*v), &done)?;
+    if rx.recv_timeout(Duration::from_millis(300)).is_err() { return Err(E_FAIL.into()) }
+    let (mut hr, mut u) = (S_OK, None);
+    op.GetActivateResult(&mut hr, &mut u)?;
+    hr.ok()?;
+    let c: IAudioClient = u.ok_or(E_POINTER)?.cast()?;
+    let f = WAVEFORMATEX { wFormatTag: 3 /* float */, nChannels: 2, nSamplesPerSec: RATE as u32, nAvgBytesPerSec: RATE as u32 * 8, nBlockAlign: 8, wBitsPerSample: 32, cbSize: 0 };
+    c.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 10_000_000, 0, &f, None)?;
+    c.SetEventHandle(wake)?;
+    let cap = c.GetService()?;
+    c.Start()?;
+    Ok((c, cap))
+} }
+/// Fetches that sound on a thread of its own: Windows keeps only 30 ms of it, whatever size of buffer is asked for.
+struct Tap { got: Arc<Mutex<Tapped>>, stop: Arc<AtomicBool>, thread: Option<JoinHandle<()>> }
+#[derive(Default)]
+struct Tapped { /** Time stamp and samples */ q: VecDeque<(i64, Vec<f32>)>, end: Option<Error> }
+impl Tap {
+    fn open(pid: u32, mode: PROCESS_LOOPBACK_MODE) -> Result<Self> {
+        let (got, stop, (tx, rx)) = (Arc::new(Mutex::new(Tapped::default())), Arc::new(AtomicBool::new(false)), std::sync::mpsc::channel());
+        let (to, end) = (got.clone(), stop.clone());
+        let thread = std::thread::spawn(move || unsafe {
+            name_thread("game audio");
+            let _com = Com::mta();
+            let Ok(wake) = CreateEventW(None, false, false, None) else { return };
+            let mut task = 0;
+            let boost = AvSetMmThreadCharacteristicsW(w!("Audio"), &mut task); // a few microseconds of work, but it can't wait for a game that uses the whole processor
+            match process_sound(pid, mode, wake) {
+                Ok((c, cap)) => {
+                    _ = tx.send(Ok(()));
+                    while !end.load(Relaxed) {
+                        WaitForSingleObject(wake, 100);
+                        if let Err(e) = Self::fetch(&cap, &to) { lock(&to).end = Some(e); break }
+                    }
+                    _ = c.Stop();
+                }
+                Err(e) => _ = tx.send(Err(e)),
+            }
+            if let Ok(b) = boost { _ = AvRevertMmThreadCharacteristics(b) }
+            _ = CloseHandle(wake);
+        });
+        let t = Self { got, stop, thread: Some(thread) };
+        rx.recv().unwrap_or(Err(E_FAIL.into())).map(|_| t)
+    }
+    unsafe fn fetch(cap: &IAudioCaptureClient, to: &Mutex<Tapped>) -> Result<()> { unsafe {
+        while cap.GetNextPacketSize()? > 0 {
             let (mut n, mut p, mut fl, mut qpc) = (0u32, std::ptr::null_mut(), 0u32, 0u64);
-            self.cap.GetBuffer(&mut p, &mut n, &mut fl, None, Some(&mut qpc))?;
-            self.stamps.push((qpc as i64 - epoch) * 6 / 1250 - self.len());
+            cap.GetBuffer(&mut p, &mut n, &mut fl, None, Some(&mut qpc))?;
             let len = n as usize * 2;
-            if fl & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || p.is_null() { self.s.resize(self.s.len() + len, 0.) } else { self.s.extend_from_slice(std::slice::from_raw_parts(p as *const f32, len)) }
-            self.cap.ReleaseBuffer(n)?;
+            let s = if fl & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || p.is_null() { vec![0.; len] } else { std::slice::from_raw_parts(p as *const f32, len).to_vec() };
+            cap.ReleaseBuffer(n)?;
+            let mut t = lock(to);
+            if t.q.len() > 500 { t.q.pop_front(); } // nobody has asked for five seconds
+            t.q.push_back((qpc as i64, s));
         }
         Ok(())
     } }
+    fn take(&self) -> Result<VecDeque<(i64, Vec<f32>)>> { let mut t = lock(&self.got); if let Some(e) = t.end.take() { return Err(e) } Ok(std::mem::take(&mut t.q)) }
+}
+impl Drop for Tap { fn drop(&mut self) { self.stop.store(true, Relaxed); if let Some(t) = self.thread.take() { _ = t.join() } } }
+/// How much later its sound is stamped, in samples. Give or take a few milliseconds, unless the sound itself tells.
+const LATE: i64 = 750;
+impl Clean {
+    fn open() -> Result<Self> { Ok(Self { tap: Tap::open(unsafe { GetCurrentProcessId() }, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE)?, since: now(), s: vec![], stamps: vec![], base: 0 }) }
+    fn len(&self) -> i64 { self.s.len() as i64 / 2 }
+    fn read(&mut self, epoch: i64) -> Result<()> { for (qpc, s) in self.tap.take()? { self.stamps.push((qpc - epoch) * 6 / 1250 - self.len()); self.s.extend(s) } Ok(()) }
     /// Finds the same moment in what `Source` got, of which everything from `from` on is still there.
     fn line_up(&mut self, ts: &mut Timeline, from: i64) {
         self.stamps.sort_unstable();
         let (n, first) = (self.len(), self.stamps.get(self.stamps.len() / 2).copied().unwrap_or(0));
-        self.base = first - Self::LATE;
+        self.base = first - LATE;
         let m = n.min(2048);
         let w = &self.s[((n - m) * 2) as usize..];
         let power: f32 = w.iter().map(|v| v * v).sum();
@@ -201,7 +263,6 @@ impl Clean {
         }
     }
 }
-impl Drop for Clean { fn drop(&mut self) { unsafe { _ = self.c.Stop() } } }
 /// What `Audio::shield` and the audio thread tell each other.
 #[derive(Default)]
 struct Shield { state: Guard, /** Where our sound plays */ device: String, from: i64, /** 0: still playing */ until: i64 }
@@ -475,8 +536,8 @@ impl Audio {
     fn guard(&self, clean: &mut Option<Clean>, sys: &Source, ts: &mut Timeline, epoch: i64, mixed: i64) {
         let mut s = lock(&self.shield);
         if s.state == Guard::Asked && clean.is_none() {
-            // Recording another device, or nothing: our sound isn't in there.
-            if sys.dev.is_none() || sys.open_id != s.device { s.state = Guard::Ready } else { match Clean::open() { Ok(c) => *clean = Some(c), Err(e) => { log!("audio: without our sounds {}", Hr(&e)); s.state = Guard::Failed } } }
+            // Recording another device, only the game, or nothing: our sound isn't in there.
+            if !sys.is_open() || sys.open_id != s.device { s.state = Guard::Ready } else { match Clean::open() { Ok(c) => *clean = Some(c), Err(e) => { log!("audio: without our sounds {}", Hr(&e)); s.state = Guard::Failed } } }
         }
         if let Some(c) = clean {
             if let Err(e) = c.read(epoch) { log!("audio: without our sounds {}", Hr(&e)); if s.state == Guard::Asked { s.state = Guard::Failed } *clean = None }
@@ -512,8 +573,8 @@ impl Audio {
             let look = self.test.load(Relaxed) != 0 || now() < self.meter_until.load(Relaxed);
             if rested && !rest { ts.clear(); tm.clear() }
             rested = rest;
-            if rest { if sys.dev.is_some() { sys.close() } }
-            else if record { sys.choose(&s.sys_device); _ = sys.poll(epoch, |p, d| ts.add(p, d)) }
+            if rest { if sys.is_open() { sys.close() } }
+            else if record { sys.choose(&s.sys_device); let t = if s.game_sound_only { target() } else { Target::default() }; sys.choose_app(if t.game { t.pid } else { 0 }); _ = sys.poll(epoch, |p, d| ts.add(p, d)) }
             self.guard(&mut clean, &sys, &mut ts, epoch, mixed);
             if !look { meter.level = 0.; meter.voice = 0. }
             if s.mic_on && (!rest || look) {

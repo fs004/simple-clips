@@ -123,7 +123,7 @@ pub fn apply(n: Settings) {
 /// Shared by clips and recordings; NVIDIA's first clip of a session is .02
 fn next_no(name: &str) -> u32 { static ALL: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default); let mut m = lock(&ALL); let n = m.entry(name.into()).or_insert(1); *n += 1; *n }
 fn capture_name() -> String { update_target(); let t = target(); if t.game && !unsafe { IsIconic(t.hwnd) }.as_bool() { t.name } else { "Desktop".into() } }
-fn length(sec: f64) -> String { let n = sec.round() as i64; if n >= 3600 { format!("{}:{:02}:{:02}", n / 3600, n / 60 % 60, n % 60) } else { format!("{}:{:02}", n / 60, n % 60) } }
+fn length(sec: f64) -> String { let n = (sec + 0.005) as i64; if n >= 3600 { format!("{}:{:02}:{:02}", n / 3600, n / 60 % 60, n % 60) } else { format!("{}:{:02}", n / 60, n % 60) } }
 pub fn warn(t: &str, sub: &str) { log!("warning: {t}"); Toast::new(Sign::Warn, t).sub(sub).post() }
 /// Moves a finished file to dir\stem.no.ext, counting up if that name is taken.
 fn place(tmp: &str, dir: &str, stem: &str, mut no: u32, ext: &str) -> Option<String> {
@@ -183,7 +183,7 @@ fn write_clip(s: &Settings, name: &str, at: i64, lt: &SYSTEMTIME, no: u32) -> st
     let need: u64 = pk.iter().map(|p| p.size as u64).sum();
     let mut video = pk.iter().filter(|p| p.track == 0).map(|p| p.ts);
     let first = video.next().unwrap_or(0);
-    let sec = (video.next_back().unwrap_or(first) - first) as f64 / 1e7;
+    let sec = (video.next_back().unwrap_or(first) - first) as f64 / 1e7 + 1. / cfg.fps.max(1) as f64;
     if free_space(&dir).is_some_and(|f| f < need + (64 << 20)) { return Err("Clip not saved: the disk is full".into()) }
     // Written under a temporary name first, so a half-finished file never shows up in the gallery.
     let tmp = format!("{dir}\\~clip-{}.tmp", std::process::id());
@@ -237,7 +237,8 @@ pub fn toggle_recording() {
 }
 
 // ---- screenshots -------------------------------------------------------------
-fn copy_image(t: &Image) { unsafe {
+/// `path`: the file to say it was copied for.
+fn copy_image(t: &Image, path: Option<String>) { unsafe {
     let (row, head) = (t.w as usize * 4, size_of::<BITMAPINFOHEADER>());
     let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, head + row * t.h as usize) else { return };
     let p = GlobalLock(g) as *mut u8;
@@ -247,8 +248,25 @@ fn copy_image(t: &Image) { unsafe {
         for (to, from) in to.chunks_exact_mut(row).rev().zip(t.px.chunks_exact(row)) { to.copy_from_slice(from) }
         _ = GlobalUnlock(g);
     }
-    if !post(main_window(), WM_APP_CLIPBOARD, 0, g.0 as isize) { _ = GlobalFree(Some(g)) }
+    let tell = path.is_some();
+    if let Some(p) = path { *lock(&COPIED) = (p, 0) }
+    if !post(main_window(), WM_APP_CLIPBOARD, tell as usize, g.0 as isize) { _ = GlobalFree(Some(g)) }
 } }
+/// The screenshot that was copied from the overlay or viewer, and when.
+static COPIED: Mutex<(String, i64)> = Mutex::new((String::new(), 0));
+/// Puts a screenshot on the clipboard.
+pub fn copy_screenshot(path: &str) {
+    let path = path.to_string();
+    std::thread::spawn(move || {
+        let _com = Com::mta();
+        let Some(i) = read_image(&path, i32::MAX, i32::MAX) else { return warn("Couldn't copy the screenshot", "") };
+        copy_image(&i, Some(path));
+    });
+}
+/// For a moment after it was.
+pub fn copied(path: &str) -> bool { let c = lock(&COPIED); c.1 != 0 && c.0 == path }
+/// That moment has passed.
+pub fn copied_over() -> bool { let mut c = lock(&COPIED); let r = c.1 != 0 && now() > c.1 + 15_000_000; if r { c.1 = 0 } r }
 /// Every screen in one picture.
 fn grab_all(cursor: bool) -> Option<Image> {
     let all: Vec<_> = monitors().into_iter().map(|m| (m, monitor_info(m).rcMonitor)).collect();
@@ -290,7 +308,7 @@ pub fn save_screenshot() {
             let ok = ensure_dir(&dir) && write_image(&tmp, img, jpg, s.shot_jpg_quality).is_ok();
             ok.then(|| place(&tmp, &dir, &stamp(&format!("{name} Screenshot"), &lt), lt.wMilliseconds as u32 / 10, if jpg { ".jpg" } else { ".png" })).flatten().ok_or_else(|| { _ = delete_file(&tmp); format!("Couldn't save to {dir}") })
         });
-        if s.shot_clipboard && let Some(i) = &img { copy_image(i) }
+        if s.shot_clipboard && let Some(i) = &img { copy_image(i, None) }
         match (done, img) {
             (Ok(f), Some(i)) => {
                 log!("screenshot {f} ({}x{}, grab {grab:.0} ms, total {:.0} ms)", i.w, i.h, (now() - t0) as f64 / 1e4);
@@ -380,6 +398,7 @@ unsafe extern "system" fn proc(h: HWND, u: u32, a: WPARAM, l: LPARAM) -> LRESULT
             let mut ok = false;
             if OpenClipboard(Some(h)).is_ok() { _ = EmptyClipboard(); ok = SetClipboardData(8 /* CF_DIB */, Some(HANDLE(l.0 as _))).is_ok(); _ = CloseClipboard() }
             if !ok { _ = GlobalFree(Some(HGLOBAL(l.0 as _))) }
+            if a.0 != 0 { if ok { lock(&COPIED).1 = now(); sidebar::refresh(); preview::refresh() } else { warn("Couldn't copy the screenshot", "Another program is using the clipboard") } }
         }
         WM_APP_TRAY => match low(l.0 as usize) { NIN_SELECT => sidebar::toggle(), WM_CONTEXTMENU => { let p = mouse_at(LPARAM(a.0 as isize)); menu::open(p.0, p.1) } _ => {} },
         WM_ENDSESSION => if a.0 != 0 { finish(); stop_engine() },

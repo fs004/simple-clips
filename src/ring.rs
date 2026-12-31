@@ -159,7 +159,9 @@ impl Ring {
     pub fn snapshot(&self, end: i64, sec: i32) -> Option<(Vec<Packet>, StreamConfig)> {
         let mut i = lock(&self.m);
         if !i.run || i.cfg.private.is_empty() { return None }
-        let (want, mut start) = (end - sec as i64 * HNS, None);
+        // Begins at the last key frame that makes it long enough. There is one every second, so a minute is 60.0 to 60.98 s.
+        let last = i.pkts.iter().rev().find(|p| p.track == 0 && p.ts <= end)?.ts + HNS / i.cfg.fps.max(1) as i64;
+        let (want, mut start) = (last - sec as i64 * HNS + 2000, None);
         for p in i.pkts.iter().filter(|p| p.track == 0 && p.key && !p.seg.bad.load(Relaxed)) { if start.is_none() || p.ts <= want { start = Some(p.ts) } else { break } }
         let start = start?;
         let cfg = i.cfg.clone();

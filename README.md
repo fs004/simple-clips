@@ -11,10 +11,12 @@ simple clips is an instant replay, recording and screenshot app for Windows, wri
 - **Stays on**: Instant Replay is not turned off by other apps or websites. Protected content, such as DRM video, appears black in the clip and the rest is recorded as usual.
 - **Noise suppression**: removes background noise from the microphone with [RNNoise](https://github.com/xiph/rnnoise). It runs on your PC. The Strong setting also silences the microphone when you aren't talking.
 - **Separate microphone volume**: volume and boost only apply to clips and recordings. The microphone level in Windows is not changed.
+- **Game sound only**: leaves out Discord, music and other apps while a game is running. Off by default, under Audio.
 - **Stretch to fill**: if you play on a stretched resolution such as 1440x1080, clips and screenshots can be resized to an aspect ratio such as 16:9, so they have no black bars.
 - **Games only, or everything**: Instant Replay runs while a game is open. Turn on Desktop capture under Video to include the desktop and other apps.
 - **Skipped games**: chosen games are not clipped while Desktop capture is off.
 - **Overlay**: change settings and view, rename or delete clips without leaving the game. It can only be displayed over games in borderless fullscreen or a window, see [Fullscreen games](#fullscreen-games).
+- **Copy screenshots**: the copy icon on a screenshot in the overlay or viewer puts it on the clipboard.
 - **Notifications**: show when something is saved, starts or stops. If a game is in Fullscreen, they appear on your second monitor.
 - **Sound effects**: a short sound plays with the notification when a clip, recording or screenshot is saved, a recording starts, or Instant Replay is turned on or off. The sounds are left out of clips and recordings, and can be turned off under General.
 - **Hardware encoding**: AV1, HEVC or H.264, depending on what the graphics card supports.

@@ -167,9 +167,10 @@ pub fn set_skipped(s: &mut Settings, game: &str, on: bool) {
 
 // ---- tracking ----------------------------------------------------------------
 #[derive(Clone)]
-pub struct Target { /** Gallery folder */ pub name: String, pub monitor: HMONITOR, pub hwnd: HWND, /** A game is running */ pub game: bool, /** ...and it has focus */ pub foreground: bool }
+pub struct Target { /** Gallery folder */ pub name: String, pub monitor: HMONITOR, pub hwnd: HWND, /** A game is running */ pub game: bool, /** ...and it has focus */ pub foreground: bool, /** Its process */ pub pid: u32 }
 unsafe impl Send for Target {}
-impl Target { const fn new() -> Self { Self { name: String::new(), monitor: HMONITOR(std::ptr::null_mut()), hwnd: HWND(std::ptr::null_mut()), game: false, foreground: false } } }
+impl Default for Target { fn default() -> Self { Self::new() } }
+impl Target { const fn new() -> Self { Self { name: String::new(), monitor: HMONITOR(std::ptr::null_mut()), hwnd: HWND(std::ptr::null_mut()), game: false, foreground: false, pid: 0 } } }
 static TARGET: Mutex<Target> = Mutex::new(Target::new());
 pub fn target() -> Target { lock(&TARGET).clone() }
 
@@ -219,7 +220,7 @@ impl Tracker {
                 if !self.process.is_invalid() { _ = CloseHandle(self.process) }
                 (self.process, self.pid) = (p, pid);
                 log!("game: {} ({})", i.name, file_of(&path));
-                self.cur = Target { name: i.name, hwnd: h, game: true, foreground: true, ..self.cur };
+                self.cur = Target { name: i.name, hwnd: h, game: true, foreground: true, pid, ..self.cur };
                 return;
             }
         }

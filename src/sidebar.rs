@@ -721,11 +721,14 @@ impl Ui {
         let at = |n: f32| rc(t.right - m - iw - n * st, t.top + m, t.right - m - n * st, t.top + m + ih);
         let (f, e, d) = (at(0.), at(1.), at(2.));
         let (del, ren, dir) = (self.icon_button(id + 3, d, Icon::Trash), self.icon_button(id + 2, e, Icon::Pencil), self.icon_button(id + 1, f, Icon::Folder));
-        let on = self.hit(d) || self.hit(e) || self.hit(f);
+        let g = rc(t.right - m - iw, t.bottom - m - ih, t.right - m, t.bottom - m);
+        let copy = c.kind == 3 && self.icon_button(id + 7, g, if app::copied(&c.path) { Icon::Check } else { Icon::Copy });
+        let on = self.hit(d) || self.hit(e) || self.hit(f) || (c.kind == 3 && self.hit(g));
         let path = c.path.clone();
         if del { *s.confirm.borrow_mut() = path; s.asked_at.set(now()); refresh() }
         else if ren { let at = rc(r.left + 4., y1, r.right - 4., y1 + 18.); after(move || begin_rename(&path, at)) }
         else if dir { after(move || open_path(&path, true)) }
+        else if copy { after(move || app::copy_screenshot(&path)) }
         else if !on && self.click(id, r) { after(move || view(&path)) }
     }
 
@@ -869,7 +872,14 @@ impl Ui {
         p.text("simple clips", rc(PAD + 32., self.y(), 200., self.y() + 28.), 0xffffff, 18., BOLD);
         self.close_cross();
         self.gap(46.);
-        if st.full.get() { self.note("Your game was minimized: the overlay only shows over games in borderless fullscreen or a window. Esc goes back to the game."); self.gap(6.) }
+        if st.full.get() {
+            let t = "Your game was minimized: the overlay only shows over games in borderless fullscreen or a window. Esc goes back to the game.";
+            let (y, h) = (self.y(), text_height(t, 13.5, EDGE - PAD - 32.) + 24.);
+            p.rect(rc(PAD, y, EDGE, y + h), accent_over(0x1b1b1b, 0.12));
+            p.rect(rc(PAD, y, PAD + 5., y + h), accent());
+            p.text(t, rc(PAD + 19., y + 12., EDGE - 13., y + h - 12.), 0xf0f0f0, 13.5, WRAP);
+            self.gap(h + 20.);
+        }
         // Recent clips. All three stand on the same baseline, though their sizes differ.
         let y = self.y();
         p.text("Recent", rc(PAD, y, 86., y + 24.), 0xf2f2f2, 16., PLAIN);
@@ -990,6 +1000,7 @@ impl Ui {
             self.head("System sounds");
             if self.dropdown(200, "Speakers", &st.speakers.borrow(), &mut s.sys_device) { commit(&s) }
             slide!(70, "Volume", "", sys_volume, PERCENT, " %");
+            switch!(152, "Game sound only", "Leaves out Discord, music and other apps while a game is running", game_sound_only);
             self.line(); self.gap(18.); self.head("Microphone");
             if self.dropdown(240, "Source", &st.mics.borrow(), &mut s.mic_device) { commit(&s) }
             slide!(74, "Volume", "Only changes your clips. Windows' mic level stays as it is.", mic_volume, PERCENT, " %");
@@ -1161,7 +1172,7 @@ pub fn on_recents(m: Box<Recents>) {
 }
 fn load_picture(path: &str, size: i32) -> (Image, i32) { unsafe {
     let Ok(it) = SHCreateItemFromParsingName::<_, _, IShellItem2>(&w(path), None) else { return Default::default() };
-    let sec = it.GetUInt64(&PKEY_Media_Duration).map_or(0, |d| ((d + 5_000_000) / 10_000_000) as i32);
+    let sec = it.GetUInt64(&PKEY_Media_Duration).map_or(0, |d| ((d + 50_000) / 10_000_000) as i32);
     let mut img = Image::default();
     if let Ok(b) = it.cast::<IShellItemImageFactory>().and_then(|f| f.GetImage(SIZE { cx: size, cy: size }, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK)) {
         let mut bm = BITMAP::default();
@@ -1256,6 +1267,7 @@ fn timer(h: HWND, id: usize) {
         return render();
     }
     keep_visible();
+    if app::copied_over() { refresh(); preview::refresh() }
     if s.open.get() == "Audio" && settings().mic_on { AUDIO.meter_until.store(now() + 5_000_000, Relaxed); if !AUDIO.running() { AUDIO.start(false) } refresh() } // level meter
     let t = if REC.active() { (now() - REC.started_at()) / HNS } else { -1 };
     if s.shown_sec.replace(t) != t { refresh() }
@@ -1358,13 +1370,14 @@ pub fn toggle() { unsafe {
     if !s.h.get().is_invalid() { _ = DestroyWindow(s.h.get()) }
     register(SIDEBAR, proc);
     s.prev.set(GetForegroundWindow());
+    update_target();
     let (m, mut r) = overlay_monitor();
     s.full.set(!app::testing() && !s.prev.get().is_invalid() && window_pid(s.prev.get()) != GetCurrentProcessId() && game_fullscreen());
-    let taken = !s.prev.get().is_invalid() && screen_taken(m);
+    let taken = target().game && target().hwnd == s.prev.get() && screen_taken(m); // never minimise another program for it
     if s.full.get() {
         log!("overlay: minimising {}", target().name);
         _ = ShowWindowAsync(s.prev.get(), SW_MINIMIZE);
-        for _ in 0..60 { if IsIconic(s.prev.get()).as_bool() && !game_fullscreen() { break } sleep(10) }
+        for _ in 0..60 { if IsIconic(s.prev.get()).as_bool() && GetForegroundWindow() != s.prev.get() { break } sleep(10) }
         let n = monitor_info(m).rcMonitor; // the screen is back to its own resolution
         if n != RECT::default() { r = n }
     }

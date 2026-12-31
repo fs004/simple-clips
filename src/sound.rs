@@ -47,7 +47,7 @@ fn make(k: Sound) -> Vec<f32> {
         Sound::Saved => { note(&mut s, 0, 1047.); note(&mut s, 70, 1568.) }
         Sound::RecStart => { note(&mut s, 0, 587.); note(&mut s, 80, 587.) }
         Sound::RecSaved => { note(&mut s, 0, 784.); note(&mut s, 80, 587.) }
-        Sound::Shot => { click(&mut s, 0, 0.30); click(&mut s, 75, 0.20) }
+        Sound::Shot => shutter(&mut s)
     }
     s
 }
@@ -58,13 +58,28 @@ fn note(s: &mut [f32], ms: usize, hz: f32) {
         *s += 0.09 * (w.sin() + 0.2 * (w * 2.).sin()) * (t / 0.004).min(1.) * (-t / 0.045).exp() * ((0.25 - t) / 0.03).min(1.);
     }
 }
-/// Half of a camera's shutter: a short burst of dulled noise.
-fn click(s: &mut [f32], ms: usize, level: f32) {
-    let (mut seed, mut low) = (0x2545f491u32, 0.);
-    for (i, s) in s[ms * 48..].iter_mut().enumerate().take(48 * 60) {
-        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-        low += ((seed >> 8) as f32 / 8388608. - 1. - low) * 0.35;
-        let t = i as f32 / 48000.;
-        *s += level * low * (t / 0.001).min(1.) * (-t / 0.009).exp();
+/// A camera's shutter: it snaps open, slides, and snaps shut a little brighter.
+fn shutter(s: &mut [f32]) {
+    let mut seed = 0x2545f491u32;
+    let mut noise = || { seed = seed.wrapping_mul(1664525).wrapping_add(1013904223); (seed >> 8) as f32 / 8388608. - 1. };
+    // Noise ringing at `hz`, as the metal parts do: from `ms` on, fading by `fade` seconds
+    let mut ring = |s: &mut [f32], ms: usize, hz: f32, narrow: f32, level: f32, fade: f32| {
+        let (w, r) = (hz * std::f32::consts::TAU / 48000., narrow);
+        let (mut a, mut b) = (0., 0.);
+        for (i, s) in s[ms * 48..].iter_mut().enumerate().take((fade * 7. * 48000.) as usize) {
+            let t = i as f32 / 48000.;
+            let v = noise() * (1. - r) + 2. * r * w.cos() * a - r * r * b;
+            (b, a) = (a, v);
+            *s += v * level * (t / 0.0004).min(1.) * (-t / fade).exp();
+        }
+    };
+    for (ms, k) in [(0, 1.), (9, 0.45), (58, 1.1), (66, 0.5)] {
+        let up = if ms > 50 { 1.25 } else { 1. };
+        ring(s, ms, 1500. * up, 0.93, 0.9 * k, 0.006);
+        ring(s, ms, 3600. * up, 0.90, 0.9 * k, 0.004);
+        ring(s, ms, 7200., 0.80, 0.5 * k, 0.0025);
     }
+    ring(s, 14, 5200., 0.75, 0.05, 0.02);
+    for ms in [0, 58] { for (i, s) in s[ms * 48..].iter_mut().enumerate().take(48 * 50) { let t = i as f32 / 48000.; *s += 0.10 * (t * 190. * std::f32::consts::TAU).sin() * (t / 0.001).min(1.) * (-t / 0.008).exp() } }
+    for s in s { *s *= 0.3 } // about as loud as the others
 }

@@ -135,7 +135,7 @@ impl Media {
 }
 fn file_size(p: &str) -> f64 { let mut d = WIN32_FILE_ATTRIBUTE_DATA::default(); unsafe { _ = GetFileAttributesExW(&w(p), GetFileExInfoStandard, &mut d as *mut _ as _) }; ((d.nFileSizeHigh as u64) << 32 | d.nFileSizeLow as u64) as f64 }
 
-fn clock(t: f64) -> String { let n = (t + 0.05) as i64; if n >= 3600 { format!("{}:{:02}:{:02}", n / 3600, n / 60 % 60, n % 60) } else { format!("{:02}:{:02}", n / 60, n % 60) } }
+fn clock(t: f64) -> String { let n = (t + 0.005) as i64; if n >= 3600 { format!("{}:{:02}:{:02}", n / 3600, n / 60 % 60, n % 60) } else { format!("{:02}:{:02}", n / 60, n % 60) } }
 pub fn refresh() { redraw(s().h.get()) }
 fn eng() -> Option<IMFMediaEngineEx> { s().eng.borrow().clone() }
 fn after(f: impl FnOnce() + 'static) { *s().after.borrow_mut() = Some(Box::new(f)) }
@@ -389,6 +389,7 @@ impl Ui {
             }
             self.bar(a, b, y, a + (b - a) * if s.muted.get() { 0. } else { vol as f32 / 100. }, 6.);
         }
+        if s.image.get() && !s.failed.get() && self.small(15, r - 129., y, if app::copied(&path) { Icon::Check } else { Icon::Copy }) { let p = path.clone(); after(move || app::copy_screenshot(&p)) }
         if self.small(9, r - 91., y, Icon::Trash) { s.confirm.set(!s.confirm.get()); if s.confirm.get() && s.playing.get() { play_pause() } }
         if self.small(10, r - 53., y, Icon::Open) { let p = path.clone(); after(move || sidebar::show_media(&p, false)) }
         if self.small(11, r - 15., y, Icon::Folder) { after(move || sidebar::show_media(&path, true)) }

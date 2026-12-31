@@ -68,6 +68,8 @@ settings! {
     preview_volume: i32 = 100, "preview_volume";
     /// Slide the overlay and notifications in and out
     animations: bool = false, "animations";
+    /// Record what the game plays instead of everything the speakers get
+    game_sound_only: bool = false, "game_sound_only";
     /// Short sounds with the notifications about something that worked
     sounds: bool = true, "sounds";
     /// Ask GitHub for a newer version, at the start and when the overlay opens

@@ -96,7 +96,7 @@ pub fn text_width(s: &str, size: f32) -> f32 { layout(s, size, false, 3000., fal
 pub fn text_height(s: &str, size: f32, width: f32) -> f32 { layout(s, size, false, width, true).height }
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Icon { Trash, Pencil, Folder, Open, Sound, Muted, Gear, Cross, Restore }
+pub enum Icon { Trash, Pencil, Folder, Open, Sound, Muted, Gear, Cross, Restore, Copy, Check }
 
 /// Draws on one target. Cheap to make: once per frame.
 pub struct Paint { pub rt: ID2D1RenderTarget, br: ID2D1SolidColorBrush }
@@ -178,6 +178,12 @@ impl Paint {
             Icon::Pencil => { lines(&[[-3.2, 3.2, 3.4, -3.4, 3.6], [4.5, -4.5, 5.6, -5.6, 3.6]]); poly(&[(-6.8, 6.8), (-5.2, 2.6), (-2.6, 5.2)]) }
             Icon::Folder => { bx(-7., -6., 0., -2.); bx(-7., -4., 7., 6.) }
             Icon::Open => lines(&[[-1., -5.5, -6., -5.5, 1.5], [-5.5, -6., -5.5, 6., 1.5], [-6., 5.5, 6., 5.5, 1.5], [5.5, 6., 5.5, 1., 1.5], [-0.5, 0.5, 5.5, -5.5, 1.5], [1.8, -6., 6.4, -6., 1.5], [6., -6.4, 6., -1.8, 1.5]]),
+            Icon::Copy => {
+                let at = |p: &[(f32, f32)]| self.path(&p.iter().map(|p| (x + p.0 * k, y + p.1 * k)).collect::<Vec<_>>(), c, 1.4 * k);
+                at(&[(-1.2, -2.2), (5.2, -2.2), (6.2, -1.2), (6.2, 5.2), (5.2, 6.2), (-1.2, 6.2), (-2.2, 5.2), (-2.2, -1.2), (-1.2, -2.2)]);
+                at(&[(-4.4, 2.2), (-5.2, 2.2), (-6.2, 1.2), (-6.2, -5.2), (-5.2, -6.2), (1.2, -6.2), (2.2, -5.2), (2.2, -4.4)]);
+            }
+            Icon::Check => lines(&[[-5.2, 0.4, -1.6, 4., 1.8], [-1.6, 4., 5.4, -4., 1.8]]),
             Icon::Cross => lines(&[[-4., -4., 4., 4., 1.5], [4., -4., -4., 4., 1.5]]),
             Icon::Restore => { // clockwise from the lower right, over the top, to an arrow that points on round the circle
                 let at = |i: f32| { let (b, a) = (0.35 + i * 0.27).sin_cos(); (x + a * 5.2 * k, y + b * 5.2 * k) };
@@ -214,9 +220,12 @@ pub fn overlay_monitor() -> (HMONITOR, RECT) {
     let m = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
     (m, crate::games::monitor_info(m).rcMonitor)
 }
-/// Whether a program runs in Fullscreen, not in a window that fills the screen. Windows on top of it stay hidden or make it
-/// minimise itself, even where it doesn't own the screen.
-pub fn game_fullscreen() -> bool { unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN) }
+/// Whether the window in front is a game in Fullscreen, not in a window that fills the screen. Windows on top of it stay hidden
+/// or make it minimise itself, even where it doesn't own the screen. Windows goes on reporting one that is in the background.
+pub fn game_fullscreen() -> bool {
+    let t = crate::games::target();
+    t.game && t.hwnd == unsafe { GetForegroundWindow() } && unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN)
+}
 /// Where notifications go: next to a game in Fullscreen, if there is another screen.
 pub fn notice_monitor() -> (HMONITOR, RECT) {
     let (m, r) = overlay_monitor();
