@@ -20,15 +20,17 @@ use windows::core::*;
 enum Item { Line, Do(Cmd, &'static str, u32, bool), Switch(Cmd, &'static str, bool) }
 impl Item {
     fn cmd(&self) -> Option<Cmd> { match self { Item::Line => None, Item::Do(c, _, _, on) => on.then_some(*c), Item::Switch(c, ..) => Some(*c) } }
-    fn high(&self) -> f32 { if matches!(self, Item::Line) { 9. } else { ROW } }
+    fn high(&self) -> f32 { if matches!(self, Item::Line) { 7. } else { ROW } }
 }
 #[derive(Default)]
 struct State { h: Cell<HWND>, items: RefCell<Vec<Item>>, /** Under the mouse or picked with the arrow keys */ at: Cell<Option<usize>>, scale: Cell<f32> }
 keep!(s: State = State::default());
 
-const W: f32 = 264.;
-const ROW: f32 = 34.;
-const EDGE: f32 = 6.;
+const W: f32 = 204.;
+const ROW: f32 = 25.;
+const EDGE: f32 = 4.;
+/// Where the text starts and ends
+const IN: f32 = 12.;
 
 fn draw(h: HWND, dc: HDC) -> Result<()> { unsafe {
     let mut r = RECT::default();
@@ -43,15 +45,15 @@ fn draw(h: HWND, dc: HDC) -> Result<()> { unsafe {
     for (i, item) in s().items.borrow().iter().enumerate() {
         let (row, hot) = (rc(EDGE, y, W - EDGE, y + item.high()), s().at.get() == Some(i) && item.cmd().is_some());
         if hot { p.round(row, 0x343434, 3.) }
-        let label = |t: &str, on: bool| p.text(t, rc(18., row.top, 170., row.bottom), if !on { 0x6a6a6a } else if hot { 0xffffff } else { 0xeeeeee }, 14.5, PLAIN);
+        let label = |t: &str, on: bool| p.text(t, rc(IN, row.top, 130., row.bottom), if !on { 0x6a6a6a } else if hot { 0xffffff } else { 0xeeeeee }, 13., PLAIN);
         match item {
-            Item::Line => p.rect(rc(18., y + 4., W - 18., y + 5.), 0x343434),
-            Item::Do(_, t, key, on) => { label(t, *on); if *key != 0 { p.text(&hotkey_text(*key), rc(130., row.top, W - 18., row.bottom), if *on { 0x979797 } else { 0x5a5a5a }, 12.5, RIGHT) } }
+            Item::Line => p.rect(rc(IN, y + 3., W - IN, y + 4.), 0x343434),
+            Item::Do(_, t, key, on) => { label(t, *on); if *key != 0 { p.text(&hotkey_text(*key), rc(100., row.top, W - IN, row.bottom), if *on { 0x979797 } else { 0x5a5a5a }, 11., RIGHT) } }
             Item::Switch(_, t, on) => {
                 label(t, true);
-                let (x, m) = (W - 46., (row.top + row.bottom) / 2.);
-                p.round(rc(x, m - 6., x + 28., m + 6.), if *on { accent_dim() } else { 0x4a4a4a }, 6.);
-                p.dot(if *on { x + 23. } else { x + 5. }, m, 8., if *on { accent() } else { 0xa8a8a8 }, 1.);
+                let (x, m) = (W - IN - 24., (row.top + row.bottom) / 2.);
+                p.round(rc(x, m - 5., x + 24., m + 5.), if *on { accent_dim() } else { 0x4a4a4a }, 5.);
+                p.dot(if *on { x + 18. } else { x + 6. }, m, 6.5, if *on { accent() } else { 0xa8a8a8 }, 1.);
             }
         }
         y += item.high();
