@@ -90,6 +90,8 @@ static TURN: AtomicI32 = AtomicI32::new(0);
 pub fn refresh() { redraw(s().h.get()) }
 fn after(f: impl FnOnce() + 'static) { *s().after.borrow_mut() = Some(Box::new(f)) }
 fn commit(n: &Settings) { let n = n.clone(); after(move || app::apply(n)) }
+/// From the tray menu: look it up again.
+pub fn autostart_changed() { s().autostart.set((0, false)); refresh() }
 pub fn is_open() -> bool { !s().h.get().is_invalid() && !s().closing.get() }
 fn clock(n: i32) -> String { format!("{:02}:{:02}", n / 60, n % 60) }
 fn fail(t: &str) { Toast::new(Sign::Warn, t).post() }

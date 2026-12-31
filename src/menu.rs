@@ -45,7 +45,7 @@ fn draw(h: HWND, dc: HDC) -> Result<()> { unsafe {
     for (i, item) in s().items.borrow().iter().enumerate() {
         let (row, hot) = (rc(EDGE, y, W - EDGE, y + item.high()), s().at.get() == Some(i) && item.cmd().is_some());
         if hot { p.round(row, 0x343434, 3.) }
-        let label = |t: &str, on: bool| p.text(t, rc(IN, row.top, 130., row.bottom), if !on { 0x6a6a6a } else if hot { 0xffffff } else { 0xeeeeee }, 13., PLAIN);
+        let label = |t: &str, on: bool| p.text(t, rc(IN, row.top, 150., row.bottom), if !on { 0x6a6a6a } else if hot { 0xffffff } else { 0xeeeeee }, 13., PLAIN);
         match item {
             Item::Line => p.rect(rc(IN, y + 3., W - IN, y + 4.), 0x343434),
             Item::Do(_, t, key, on) => { label(t, *on); if *key != 0 { p.text(&hotkey_text(*key), rc(100., row.top, W - IN, row.bottom), if *on { 0x979797 } else { 0x5a5a5a }, 11., RIGHT) } }
@@ -115,6 +115,7 @@ pub fn open(x: i32, y: i32) { unsafe {
         Item::Switch(Cmd::Toggle, "Instant Replay", set.replay_on),
         Item::Switch(Cmd::Mic, "Microphone", set.mic_on),
         Item::Line,
+        Item::Switch(Cmd::Autostart, "Start with Windows", app::autostart()),
         Item::Do(Cmd::Quit, "Quit", 0, true),
     ];
     let m = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);

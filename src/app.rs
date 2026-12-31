@@ -29,8 +29,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Cmd { Save = 1, Sidebar, Toggle, Mic, Record, Shot, Quit, RecStop, RecDone }
-const CMDS: [Cmd; 9] = [Cmd::Save, Cmd::Sidebar, Cmd::Toggle, Cmd::Mic, Cmd::Record, Cmd::Shot, Cmd::Quit, Cmd::RecStop, Cmd::RecDone];
+pub enum Cmd { Save = 1, Sidebar, Toggle, Mic, Record, Shot, Quit, RecStop, RecDone, Autostart }
+const CMDS: [Cmd; 10] = [Cmd::Save, Cmd::Sidebar, Cmd::Toggle, Cmd::Mic, Cmd::Record, Cmd::Shot, Cmd::Quit, Cmd::RecStop, Cmd::RecDone, Cmd::Autostart];
 const KEYS: usize = 6;
 /// Does it on the UI thread, from any thread.
 pub fn send(c: Cmd) { post(main_window(), WM_APP_CMD, c as usize, 0); }
@@ -300,6 +300,7 @@ pub fn save_screenshot() {
 // ---- hotkeys -----------------------------------------------------------------
 fn fire(c: Cmd) { match c {
     Cmd::Save => save_clip(), Cmd::Sidebar => sidebar::toggle(), Cmd::Toggle => set_replay(!settings().replay_on), Cmd::Mic => set_mic(!settings().mic_on, true), Cmd::Record => toggle_recording(), Cmd::Shot => save_screenshot(),
+    Cmd::Autostart => { set_autostart(!autostart()); sidebar::autostart_changed() }
     Cmd::RecStop => stop_recording(), Cmd::RecDone => { sync_engine(state().later.get()); tray(NIM_MODIFY); sidebar::refresh() } Cmd::Quit => unsafe { _ = DestroyWindow(main_window()) },
 } }
 fn fire_id(id: usize) { if let Some(c) = CMDS.get(id.wrapping_sub(1)) { fire(*c) } }
