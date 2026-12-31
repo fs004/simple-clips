@@ -69,7 +69,7 @@ enum Drag { #[default] No, Bar, Slider(i32), /** The colour picker's square */ S
 #[derive(Default)]
 struct State {
     h: Cell<HWND>, canvas: RefCell<Option<Canvas>>, m: Mouse, after: RefCell<Option<Job>>,
-    scale: Cell<f32>, height: Cell<f32>, y: Cell<f32>, scroll: Cell<f32>, content: Cell<f32>, anim: Cell<f32>, t0: Cell<i64>, closing: Cell<bool>, /** A dialog of ours is up */ modal: Cell<bool>, mon: Cell<RECT>,
+    scale: Cell<f32>, height: Cell<f32>, y: Cell<f32>, scroll: Cell<f32>, content: Cell<f32>, /** From where to where the update setting covers the page */ cover: Cell<(f32, f32)>, anim: Cell<f32>, t0: Cell<i64>, closing: Cell<bool>, /** A dialog of ours is up */ modal: Cell<bool>, mon: Cell<RECT>,
     prev: Cell<HWND>, /** A game had the screen to itself */ owned: Cell<bool>, tries: Cell<i32>, settle: Cell<i64>, next_try: Cell<i64>,
     /// The open section and device list
     open: Cell<&'static str>, drop: Cell<&'static str>, sec_h: RefCell<HashMap<&'static str, f32>>, sec_top: Cell<f32>,
@@ -328,6 +328,7 @@ unsafe extern "system" fn find_proc(h: HWND, u: u32, a: WPARAM, l: LPARAM, _: us
 fn go(v: View) {
     let s = s();
     s.saved[s.view.get() as usize].set(s.scroll.get());
+    s.cover.set((0., 0.));
     s.view.set(v); s.scroll.set(s.saved[v as usize].get()); s.confirm.borrow_mut().clear();
     end_find();
     if v == View::Skip { build_skip() }
@@ -404,7 +405,7 @@ struct Ui { p: Paint, s: &'static State }
 impl Ui {
     fn y(&self) -> f32 { self.s.y.get() }
     fn gap(&self, h: f32) { self.s.y.set(self.y() + h) }
-    fn hit(&self, r: Rect) -> bool { self.s.m.y.get() >= self.s.clip.get() && self.s.m.over(&r) }
+    fn hit(&self, r: Rect) -> bool { let (y, c) = (self.s.m.y.get(), self.s.cover.get()); y >= self.s.clip.get() && !(y >= c.0 && y < c.1) && self.s.m.over(&r) }
     fn idle(&self) -> bool { self.s.drag.get() == Drag::No }
     fn click(&self, id: i32, r: Rect) -> bool { self.s.m.click(id, self.hit(r) && self.idle()) }
     fn line(&self) { self.p.rect(rc(PAD, self.y(), EDGE, self.y() + 1.), 0x343434) }
@@ -621,7 +622,19 @@ impl Ui {
         if mine && let Some((_, r)) = self.s.picked.take() { let c = *dir != r; *dir = r; return c }
         false
     }
-    /// The version, what is known about newer ones, and a gear for the setting below it.
+    /// The line above the version. The gear opens a setting on top of it, over the page if that is long, so nothing has to move.
+    fn update_setting(&self, s: &mut Settings) {
+        let (st, y) = (self.s, self.y());
+        st.cover.set((0., 0.));
+        if st.drop.get() != "Updates" { return self.line() }
+        let top = y - 44. - text_height(WHEN, 13., EDGE - PAD - 64.) - 11.;
+        self.p.rect(rc(8., top, WIDTH - 8., y + 1.), 0x1a1a1a);
+        st.y.set(top); self.line(); self.gap(16.);
+        if self.toggle(147, "Check for updates automatically", WHEN, s.auto_update) { s.auto_update = !s.auto_update; commit(s) }
+        st.y.set(y);
+        st.cover.set((top, y));
+    }
+    /// The version, what is known about newer ones, and a gear for the setting above it.
     fn version_row(&self) {
         use update::State::*;
         let (y, now) = (self.y() + 14., update::state());
@@ -1016,7 +1029,7 @@ impl Ui {
             p.text("Restore defaults", l, if self.hit(l) { 0xffffff } else { accent() }, 13., PLAIN);
             if self.click(650, l) { (s.hk_save, s.hk_sidebar, s.hk_toggle, s.hk_mic, s.hk_record, s.hk_shot) = (d.hk_save, d.hk_sidebar, d.hk_toggle, d.hk_mic, d.hk_record, d.hk_shot); commit(&s) }
             self.gap(30.);
-            for (id, t, k) in [(130, "Save clip", 0), (132, "Open overlay", 1), (138, "Record start/stop", 2), (144, "Screenshot", 3), (134, "Instant Replay on/off", 4), (136, "Microphone on/off", 5)] {
+            for (id, t, k) in [(132, "Open overlay", 1), (130, "Save clip", 0), (138, "Record start/stop", 2), (144, "Screenshot", 3), (134, "Instant Replay on/off", 4), (136, "Microphone on/off", 5)] {
                 let (f, usual) = match k { 0 => (&mut s.hk_save, d.hk_save), 1 => (&mut s.hk_sidebar, d.hk_sidebar), 2 => (&mut s.hk_record, d.hk_record), 3 => (&mut s.hk_shot, d.hk_shot), 4 => (&mut s.hk_toggle, d.hk_toggle), _ => (&mut s.hk_mic, d.hk_mic) };
                 if self.hotkey_row(id, t, f, usual, k != 1) { commit(&s) }
             }
@@ -1031,14 +1044,9 @@ impl Ui {
         }
         self.line();
         // Footer: ends the page, and sits at the bottom of the screen when the page is shorter than that
-        st.y.set((self.y() + 20.).max(st.height.get() - st.scroll.get() - 118. - if st.drop.get() == "Updates" { 45. + text_height(WHEN, 13., 300.) } else { 0. }));
-        self.line();
+        st.y.set((self.y() + 20.).max(st.height.get() - st.scroll.get() - 118.));
+        self.update_setting(&mut s);
         self.version_row();
-        if st.drop.get() == "Updates" {
-            self.gap(10.);
-            if self.toggle(147, "Check for updates automatically", WHEN, s.auto_update) { s.auto_update = !s.auto_update; commit(&s) }
-            self.gap(-10.);
-        }
         let (mut at, mut on) = st.autostart.get();
         if now() - at > 2 * HNS { (at, on) = (now(), app::autostart()) }
         let ty = self.y() + 33.;
@@ -1291,7 +1299,7 @@ fn cleanup() {
     s.pics.take(); s.want.take(); s.show.take(); s.rows.take(); s.skip.take(); s.game.take(); s.after.take();
     s.view.set(View::Main); for v in &s.saved { v.set(0.) }
     preview::cool();
-    s.kind.set(0); s.content.set(0.); s.drag.set(Drag::No); s.edit.set(0); s.edit_done.set(false); s.drop.set(""); s.m.reset();
+    s.kind.set(0); s.content.set(0.); s.cover.set((0., 0.)); s.drag.set(Drag::No); s.edit.set(0); s.edit_done.set(false); s.drop.set(""); s.m.reset();
     set_accent(settings().accent); // closed in the middle of a drag
     if AUDIO.running() && !AUDIO.recording() { AUDIO.stop() }
 }

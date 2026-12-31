@@ -178,8 +178,8 @@ impl Paint {
             Icon::Folder => { bx(-7., -6., 0., -2.); bx(-7., -4., 7., 6.) }
             Icon::Open => lines(&[[-1., -5.5, -6., -5.5, 1.5], [-5.5, -6., -5.5, 6., 1.5], [-6., 5.5, 6., 5.5, 1.5], [5.5, 6., 5.5, 1., 1.5], [-0.5, 0.5, 5.5, -5.5, 1.5], [1.8, -6., 6.4, -6., 1.5], [6., -6.4, 6., -1.8, 1.5]]),
             Icon::Cross => lines(&[[-4., -4., 4., 4., 1.5], [4., -4., -4., 4., 1.5]]),
-            Icon::Restore => { // most of a circle, and the arrow at its end
-                let at = |i: f32| { let (b, a) = (-0.75 + i * 0.27).sin_cos(); (x + a * 5.2 * k, y + b * 5.2 * k) };
+            Icon::Restore => { // clockwise from the lower right, over the top, to an arrow that points on round the circle
+                let at = |i: f32| { let (b, a) = (0.35 + i * 0.27).sin_cos(); (x + a * 5.2 * k, y + b * 5.2 * k) };
                 self.path(&(0..=19).map(|i| at(i as f32)).collect::<Vec<_>>(), c, 1.5 * k);
                 poly(&[(6.6, -6.8), (6.6, -1.4), (1.2, -1.4)]);
             }
