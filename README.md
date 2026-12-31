@@ -41,8 +41,8 @@ To uninstall, open Settings > Apps > Installed apps in Windows. Your clips are k
 
 | Shortcut | Action |
 | --- | --- |
-| Ctrl+Shift+S | Save clip |
 | Ctrl+Shift+Z | Open or close the overlay |
+| Ctrl+Shift+S | Save clip |
 | Ctrl+Shift+R | Start or stop recording |
 | Alt+F2 | Screenshot |
 | Ctrl+Shift+T | Instant Replay on or off |
