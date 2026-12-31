@@ -1,0 +1,5 @@
+[build]
+target = "x86_64-pc-windows-msvc"
+target-dir = "obj/cargo"
+# No runtime to install, and Windows errors carry just their number: some are part of normal work, once per frame.
+rustflags = ["-C", "target-feature=+crt-static", "--cfg", "windows_slim_errors"]

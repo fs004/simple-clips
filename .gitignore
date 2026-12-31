@@ -1,0 +1,10 @@
+# Build output; the setup file goes in a GitHub release, not in the repository
+/obj/
+/dist/
+*.exe
+# What the app writes next to itself: your own settings and log
+settings.ini
+settings.ini.tmp
+licenses.txt
+*.log
+*.log.old
