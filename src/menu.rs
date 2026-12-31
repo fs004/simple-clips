@@ -31,6 +31,8 @@ const ROW: f32 = 25.;
 const EDGE: f32 = 4.;
 /// Where the text starts and ends
 const IN: f32 = 12.;
+/// Lifts the text onto the same line as the smaller shortcut beside it, which also centres it on the switches
+const LIFT: f32 = 0.83;
 
 fn draw(h: HWND, dc: HDC) -> Result<()> { unsafe {
     let mut r = RECT::default();
@@ -45,11 +47,11 @@ fn draw(h: HWND, dc: HDC) -> Result<()> { unsafe {
     for (i, item) in s().items.borrow().iter().enumerate() {
         let (row, hot) = (rc(EDGE, y, W - EDGE, y + item.high()), s().at.get() == Some(i) && item.cmd().is_some());
         if hot { p.round(row, 0x343434, 3.) }
-        let label = |t: &str, on: bool| p.text(t, rc(IN, row.top, 150., row.bottom), if !on { 0x6a6a6a } else if hot { 0xffffff } else { 0xeeeeee }, 13., PLAIN);
+        let label = |t: &str, on: bool| p.text(t, rc(IN, row.top - LIFT, 150., row.bottom - LIFT), if !on { 0x6a6a6a } else if hot { 0xffffff } else { 0xeeeeee }, 13., PLAIN);
         match item {
             Item::Line => p.rect(rc(IN, y + 3., W - IN, y + 4.), 0x343434),
             Item::Do(c, t, key, on) => {
-                if matches!(c, Cmd::Sidebar) { p.text(t, rc(IN, row.top, 150., row.bottom), if hot { accent_hot() } else { accent() }, 13., BOLD) } else { label(t, *on) }
+                if matches!(c, Cmd::Sidebar) { p.text(t, rc(IN, row.top - LIFT, 150., row.bottom - LIFT), if hot { accent_hot() } else { accent() }, 13., BOLD) } else { label(t, *on) }
                 if *key != 0 { p.text(&hotkey_text(*key), rc(100., row.top, W - IN, row.bottom), if *on { 0x979797 } else { 0x5a5a5a }, 11., RIGHT) }
             }
             Item::Switch(_, t, on) => {
