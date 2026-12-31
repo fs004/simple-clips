@@ -30,7 +30,7 @@ There is no account and nothing is uploaded. The only online connection is to Gi
 - A graphics card with a hardware video encoder
 - A processor with AVX2, for noise suppression
 
-It has been tested on Windows 11 with an NVIDIA card. AMD and Intel cards and Windows 10 have not been tested yet.
+It has been tested on Windows 11 with NVIDIA and AMD (RX 9070 XT) cards. Intel cards and Windows 10 have not been tested yet.
 
 ## Installation
 
