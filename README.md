@@ -12,7 +12,8 @@ simple clips is an instant replay, recording and screenshot app for Windows, wri
 - **Noise suppression**: removes background noise from the microphone with [RNNoise](https://github.com/xiph/rnnoise). It runs on your PC. The Strong setting also silences the microphone when you aren't talking.
 - **Separate microphone volume**: volume and boost only apply to clips and recordings. The microphone level in Windows is not changed.
 - **Stretch to fill**: if you play on a stretched resolution such as 1440x1080, clips and screenshots can be resized to an aspect ratio such as 16:9, so they have no black bars.
-- **Skipped games**: chosen games are not clipped while desktop capture is off.
+- **Games only, or everything**: Instant Replay runs while a game is open. Turn on Desktop capture under Video to include the desktop and other apps.
+- **Skipped games**: chosen games are not clipped while Desktop capture is off.
 - **Overlay**: change settings and view, rename or delete clips without leaving the game.
 - **Hardware encoding**: AV1, HEVC or H.264, depending on what the graphics card supports.
 - **Updates**: checks GitHub for new versions and installs them when you click Update. Automatic checks can be turned off.

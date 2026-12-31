@@ -4,7 +4,7 @@
 use crate::common::*;
 use crate::gfx::*;
 use crate::settings::{Settings, defaults};
-use crate::sidebar::hotkey_text;
+use crate::sidebar::{hotkey_text, new_shortcut};
 use crate::{app, log, update};
 use std::cell::{Cell, RefCell};
 use std::sync::Mutex;
@@ -138,7 +138,7 @@ const H: f32 = 480.;
 const L: f32 = 30.;
 const R: f32 = W - L;
 #[derive(Default)]
-struct State { h: Cell<HWND>, m: Mouse, scale: Cell<f32>, rt: RefCell<Option<ID2D1HwndRenderTarget>>, plan: RefCell<Plan>, after: RefCell<Option<Job>>, /** Installed before */ again: Cell<bool>, note: RefCell<String> }
+struct State { h: Cell<HWND>, m: Mouse, scale: Cell<f32>, rt: RefCell<Option<ID2D1HwndRenderTarget>>, plan: RefCell<Plan>, after: RefCell<Option<Job>>, /** Installed before */ again: Cell<bool>, /** The shortcut being chosen, from 1, and the keys pressed for it */ taking: Cell<usize>, taken: Cell<Option<(usize, u32)>>, note: RefCell<String> }
 keep!(s: State = { let s = State::default(); s.m.away(); s });
 fn after(f: impl FnOnce() + 'static) { *s().after.borrow_mut() = Some(Box::new(f)) }
 fn step() -> Step { lock(&STEP).clone() }
@@ -232,7 +232,11 @@ impl Ui {
                     let y = 218. + i as f32 * 36.;
                     p.text(t, rc(L, y, 240., y + 28.), 0xeeeeee, 15., PLAIN);
                     let b = rc(R - 150., y, R, y + 28.);
-                    p.round(b, 0x2c2c2c, 3.); p.text(&hotkey_text(*k), b, if *k != 0 { accent() } else { 0x8c8c8c }, 13.5, CENTER);
+                    let taking = self.s.taking.get() == i + 1;
+                    p.round(b, if taking { accent_over(0x181818, 0.15) } else if self.hit(b) { 0x3a3a3a } else { 0x2c2c2c }, 3.);
+                    p.text(&if taking { "Press a shortcut…".into() } else { hotkey_text(*k) }, b, if taking || *k != 0 { accent() } else { 0x8c8c8c }, 13.5, CENTER);
+                    if self.s.m.click(20 + i as i32, self.hit(b)) { self.s.taking.set(i + 1); redraw(self.s.h.get()) }
+                    if let Some((row, v)) = self.s.taken.get() && row == i + 1 { self.s.taken.set(None); if *k != v && (v != 0 || i > 0) { *k = v; changed = true } } // the overlay's can't be cleared
                     let c = rc(b.left - 32., y, b.left - 4., y + 28.);
                     if *k != usual || i > 0 { // not the one for the overlay: everything else can be set there
                         p.key_button(c, *k, usual, self.hit(c));
@@ -240,6 +244,7 @@ impl Ui {
                     }
                 }
                 if changed { if !set.save(&ini) { log!("setup: can't write {ini}") } redraw(self.s.h.get()) }
+                p.text("Click a shortcut to change it. Backspace clears it.", under, 0x8a8a8a, 12.5, Style { align: 1, ..WRAP });
             }
             if self.button(2, if plan.remove { "Close" } else { "Open simple clips" }, main, if plan.remove { (0x343434, 0x454545, 0xeaeaea) } else { bright }, true) { after(main_button) }
             return;
@@ -288,9 +293,16 @@ unsafe extern "system" fn proc(h: HWND, u: u32, a: WPARAM, l: LPARAM) -> LRESULT
         }
         WM_MOUSEMOVE => { track_leave(h); s.m.at(l, s.scale.get()); redraw(h) }
         WM_MOUSELEAVE => if !s.m.down.get() { s.m.away(); redraw(h) },
-        WM_LBUTTONDOWN => { s.m.at(l, s.scale.get()); s.m.down.set(true); s.m.pressed.set(true); SetCapture(h); render(h); redraw(h) }
+        WM_LBUTTONDOWN => { s.taking.set(0); s.m.at(l, s.scale.get()); s.m.down.set(true); s.m.pressed.set(true); SetCapture(h); render(h); redraw(h) }
         WM_LBUTTONUP => { s.m.down.set(false); s.m.released.set(true); _ = ReleaseCapture(); render(h); redraw(h) }
         WM_SETCURSOR if low(l.0 as usize) == HTCLIENT => { set_cursor(s.m.hand.get()); return LRESULT(1) }
+        WM_KEYDOWN | WM_SYSKEYDOWN if s.taking.get() != 0 => if let Some(v) = new_shortcut(VIRTUAL_KEY(a.0 as u16)) {
+            let row = s.taking.take();
+            if let Some(v) = v { s.taken.set(Some((row, v))) }
+            redraw(h);
+        },
+        WM_SYSKEYUP | WM_SYSCHAR if step() == Step::Done => {} // or Alt would open the window's menu
+        WM_ACTIVATE if low(a.0) == WA_INACTIVE && s.taking.take() != 0 => redraw(h),
         WM_KEYDOWN => match VIRTUAL_KEY(a.0 as u16) { VK_RETURN if !s.plan.borrow().remove || step() == Step::Done => { main_button(); redraw(h) } VK_ESCAPE => post(h, WM_CLOSE, 0, 0).then_some(()).unwrap_or_default(), _ => {} },
         WM_CLOSE => if step() != Step::Busy { _ = DestroyWindow(h) },
         WM_DESTROY => { s.rt.take(); PostQuitMessage(0) }

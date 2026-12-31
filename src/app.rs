@@ -143,6 +143,8 @@ pub fn save_clip() {
     update_target(); note_game();
     let t = target();
     if !s.desktop_capture && t.game && !REC.active() && is_skipped(&s, &t.name) { return Toast::new(Sign::Off, format!("Not clipping {}", t.name)).sub("It's in Video > Skipped games").post() }
+    // A game that was closed a moment ago can still be saved.
+    if !s.desktop_capture && !t.game && !REC.active() && VIDEO.idle.load(Relaxed) && now() - RING.last_video() > s.length_sec as i64 * HNS { return Toast::new(Sign::Off, "No game is running").sub("To clip the desktop too, turn on Video > Desktop capture").post() }
     if SAVING.swap(true, SeqCst) { return }
     let (at, lt, mut name) = (now(), local_time(), capture_name());
     if !s.desktop_capture && !REC.active() && name == "Desktop" && !state().last_game.borrow().is_empty() { name = state().last_game.borrow().clone() }

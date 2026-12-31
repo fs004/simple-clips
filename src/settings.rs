@@ -36,7 +36,7 @@ fn videos() -> String { unsafe { SHGetKnownFolderPath(&FOLDERID_Videos, KF_FLAG_
 pub fn windows_temp() -> String { let mut t = [0u16; 261]; unsafe { GetTempPathW(Some(&mut t)) }; format!("{}simple clips", text(&t)) }
 settings! {
     replay_on: bool = true, "replay_on";
-    desktop_capture: bool = true, "desktop_capture";
+    desktop_capture: bool = false, "desktop_capture";
     /// "A|B": not clipped while desktop capture is off
     skip_games: String = String::new(), "skip_games";
     length_sec: i32 = 60, "length_sec";
@@ -63,7 +63,7 @@ settings! {
     shot_clipboard: bool = false, "shot_clipboard";
     /// The overlay and notifications show up in clips and recordings, and in screen shares: Windows hides a window from every
     /// capture or from none
-    overlay: bool = false, "show_overlay";
+    overlay: bool = true, "show_overlay";
     shot_overlay: bool = false, "shot_show_overlay";
     preview_volume: i32 = 100, "preview_volume";
     /// Slide the overlay and notifications in and out

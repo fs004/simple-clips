@@ -1255,16 +1255,20 @@ fn timer(h: HWND, id: usize) {
     let t = if REC.active() { (now() - REC.started_at()) / HNS } else { -1 };
     if s.shown_sec.replace(t) != t { refresh() }
 }
+/// What a key does while a shortcut is being chosen: nothing yet, cancel it (`Some(None)`), or set it, to 0 for none.
+pub fn new_shortcut(k: VIRTUAL_KEY) -> Option<Option<u32>> {
+    if [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN].contains(&k) { return None }
+    let m = app::modifiers(|v| unsafe { GetKeyState(v.0 as i32) } < 0);
+    if k == VK_ESCAPE { return Some(None) }
+    if k == VK_BACK && m == 0 { return Some(Some(0)) }
+    if m == 0 && !(VK_F1.0..=VK_F24.0).contains(&k.0) { return None } // a bare letter would swallow typing everywhere
+    Some(Some(m << 16 | k.0 as u32))
+}
 fn key_down(k: VIRTUAL_KEY) {
     let s = s();
-    let dn = |v: VIRTUAL_KEY| unsafe { GetKeyState(v.0 as i32) } < 0;
     if s.hk_row.get() != 0 {
-        if [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN].contains(&k) { return }
-        let m = app::modifiers(dn);
-        if k == VK_ESCAPE { return end_hotkey(None) }
-        if k == VK_BACK && m == 0 { return end_hotkey(Some(0)) }
-        if m == 0 && !(VK_F1.0..=VK_F24.0).contains(&k.0) { return } // a bare letter would swallow typing everywhere
-        return end_hotkey(Some(m << 16 | k.0 as u32));
+        if let Some(v) = new_shortcut(k) { end_hotkey(v) }
+        return;
     }
     let editing = s.edit.get() != 0;
     if k == VK_ESCAPE {
