@@ -394,6 +394,7 @@ unsafe extern "system" fn proc(h: HWND, u: u32, a: WPARAM, l: LPARAM) -> LRESULT
         WM_APP_PICTURE => sidebar::on_picture(Box::from_raw(l.0 as _)),
         WM_APP_REFRESH => sidebar::recents_changed(),
         WM_APP_REDRAW => sidebar::refresh(),
+        WM_APP_REOPEN => return LRESULT(sidebar::to_reopen()),
         WM_APP_CLIPBOARD => {
             let mut ok = false;
             if OpenClipboard(Some(h)).is_ok() { _ = EmptyClipboard(); ok = SetClipboardData(8 /* CF_DIB */, Some(HANDLE(l.0 as _))).is_ok(); _ = CloseClipboard() }
@@ -422,7 +423,9 @@ pub fn run(class: PCWSTR, config: String, first: Option<Cmd>) { unsafe {
     let (on, updated) = (settings().replay_on, crate::update::UPDATED.load(Relaxed));
     if on { start_engine() }
     if updated { Toast::new(if on { Sign::On } else { Sign::Off }, &format!("Updated to {}", crate::update::VERSION)).sub(format!("Instant Replay is {}", if on { "on" } else { "off" })).post() } else if on { Toast::new(Sign::On, "Instant Replay is on").post() }
-    if let Some(c) = first { send(c) }
+    // The overlay comes back if it was open, but never on its own over a game in Fullscreen, which would minimise it.
+    let reopen = updated && match crate::update::REOPEN.load(Relaxed) { -2 => !game_fullscreen(), n => n >= 0 };
+    if let Some(c) = first.or(reopen.then_some(Cmd::Sidebar)) { send(c) }
     crate::update::check_soon();
     let mut m = MSG::default();
     while GetMessageW(&mut m, None, 0, 0).0 > 0 { _ = TranslateMessage(&m); DispatchMessageW(&m); }

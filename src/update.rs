@@ -4,12 +4,13 @@ use crate::common::*;
 use crate::settings::settings;
 use crate::{app, log, setup};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicIsize, Ordering::Relaxed};
 use windows::Data::Json::*;
 use windows::Win32::Networking::WinHttp::*;
 use windows::Win32::Security::Cryptography::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
 use windows::core::*;
 
 /// From Cargo.toml, unless build.ps1 was told otherwise.
@@ -32,6 +33,9 @@ static STATE: Mutex<State> = Mutex::new(State::Unknown);
 static CHECKED: AtomicI64 = AtomicI64::new(0);
 /// Started by an update.
 pub static UPDATED: AtomicBool = AtomicBool::new(false);
+/// Whether the overlay was open before the update: -1 it wasn't, 0 it was, more is the game that was minimised for it, and
+/// -2 is an update from 1.0.4 or older, which didn't say.
+pub static REOPEN: AtomicIsize = AtomicIsize::new(-2);
 pub fn state() -> State { lock(&STATE).clone() }
 fn set(s: State) { *lock(&STATE) = s; post(main_window(), WM_APP_REDRAW, 0, 0); }
 
@@ -144,7 +148,8 @@ pub fn install(r: Release) {
         if let Err(e) = get(&r) { log!("update: {e}"); return set(State::Failed(e)) }
         log!("update: {VERSION} -> {}", r.version);
         setup::note_version(&r.version);
-        let mut args = format!("--background --updated --after {}", unsafe { GetCurrentProcessId() });
+        let open = unsafe { SendMessageW(main_window(), WM_APP_REOPEN, None, None) }.0;
+        let mut args = format!("--background --updated --reopen {open} --after {}", unsafe { GetCurrentProcessId() });
         let mut mine = std::env::args().skip(1);
         while let Some(a) = mine.next() { match a.as_str() { "--config" => if let Some(c) = mine.next() { args += &format!(" --config \"{c}\"") }, "--visible-to-capture" | "--no-focus" => args += &format!(" {a}"), _ => {} } }
         setup::start(&exe_path(), &args);

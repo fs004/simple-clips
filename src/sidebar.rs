@@ -1363,6 +1363,8 @@ unsafe extern "system" fn proc(h: HWND, u: u32, a: WPARAM, l: LPARAM) -> LRESULT
     }
     LRESULT(0)
 } }
+/// For `update::REOPEN`.
+pub fn to_reopen() -> isize { let s = s(); if !is_open() { -1 } else if s.full.get() && unsafe { IsIconic(s.prev.get()) }.as_bool() { s.prev.get().0 as isize } else { 0 } }
 /// Opens or closes the overlay.
 pub fn toggle() { unsafe {
     let s = s();
@@ -1373,6 +1375,8 @@ pub fn toggle() { unsafe {
     update_target();
     let (m, mut r) = overlay_monitor();
     s.full.set(!app::testing() && !s.prev.get().is_invalid() && window_pid(s.prev.get()) != GetCurrentProcessId() && game_fullscreen());
+    let game = HWND(update::REOPEN.swap(-1, Relaxed) as _); // before an update
+    if (game.0 as isize) > 0 && IsIconic(game).as_bool() { s.prev.set(game); s.full.set(true) }
     let taken = target().game && target().hwnd == s.prev.get() && screen_taken(m); // never minimise another program for it
     if s.full.get() {
         log!("overlay: minimising {}", target().name);

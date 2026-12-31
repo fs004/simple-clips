@@ -100,7 +100,7 @@ settings! {
     hk_toggle: u32 = ctrl_shift(b'T'), "hk_toggle";
     hk_mic: u32 = 0, "hk_mic";
     hk_record: u32 = ctrl_shift(b'R'), "hk_record";
-    hk_shot: u32 = MOD_ALT.0 << 16 | VK_F2.0 as u32, "hk_screenshot";
+    hk_shot: u32 = MOD_ALT.0 << 16 | VK_F1.0 as u32, "hk_screenshot";
 }
 
 impl Settings {
@@ -133,10 +133,14 @@ impl Settings {
     pub fn settle(path: &str, before: &str) -> Self {
         let mut s = Self::load(path);
         let had = std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned());
-        // Until 1.0.3 there was no file before the first change, and these two were the other way round.
-        if had.is_err() && crate::update::file_version(before).is_some_and(|v| crate::update::newer("1.0.3", &v)) { (s.desktop_capture, s.overlay) = (true, false) }
+        let (file, was) = (had.is_ok(), crate::update::file_version(before));
+        let older = |v| was.as_ref().is_some_and(|w| crate::update::newer(v, w));
         let had = had.unwrap_or_default();
-        if s.clone().fields().iter().any(|(k, _)| !had.lines().any(|l| l.split_once('=').is_some_and(|(n, _)| n == *k))) && !s.save(path) { log!("settings: can't write {path}") }
+        let has = |k: &str| had.lines().any(|l| l.split_once('=').is_some_and(|(n, _)| n == k));
+        // Until 1.0.3 there was no file before the first change, and these two were the other way round.
+        if !file && older("1.0.3") { (s.desktop_capture, s.overlay) = (true, false) }
+        if !has("hk_screenshot") && (file || older("1.0.5")) { s.hk_shot = MOD_ALT.0 << 16 | VK_F2.0 as u32 }
+        if s.clone().fields().iter().any(|(k, _)| !has(k)) && !s.save(path) { log!("settings: can't write {path}") }
         s
     }
     pub fn save(&self, path: &str) -> bool {

@@ -116,6 +116,7 @@ pub const WM_APP_PICTURE: u32 = WM_APP + 5;
 pub const WM_APP_REFRESH: u32 = WM_APP + 6;
 pub const WM_APP_CLIPBOARD: u32 = WM_APP + 7;
 pub const WM_APP_REDRAW: u32 = WM_APP + 8;
+pub const WM_APP_REOPEN: u32 = WM_APP + 9;
 
 pub fn hinstance() -> HINSTANCE { unsafe { GetModuleHandleW(None).map(|m| HINSTANCE(m.0)).unwrap_or_default() } }
 

@@ -20,7 +20,7 @@ simple clips is an instant replay, recording and screenshot app for Windows, wri
 - **Notifications**: show when something is saved, starts or stops. If a game is in Fullscreen, they appear on your second monitor.
 - **Sound effects**: a short sound plays with the notification when a clip, recording or screenshot is saved, a recording starts, or Instant Replay is turned on or off. The sounds are left out of clips and recordings, and can be turned off under General.
 - **Hardware encoding**: AV1, HEVC or H.264, depending on what the graphics card supports.
-- **Updates**: checks GitHub for new versions and installs them when you click Update. Automatic checks can be turned off.
+- **Updates**: checks GitHub for new versions and installs them when you click Update, then opens the overlay again. Automatic checks can be turned off.
 
 There is no account and nothing is uploaded. The only online connection is to GitHub, for updates.
 
@@ -49,7 +49,7 @@ To uninstall, open Settings > Apps > Installed apps in Windows. Your clips are k
 | Ctrl+Shift+Z | Open or close the overlay |
 | Ctrl+Shift+S | Save clip |
 | Ctrl+Shift+R | Start or stop recording |
-| Alt+F2 | Screenshot |
+| Alt+F1 | Screenshot |
 | Ctrl+Shift+T | Instant Replay on or off |
 
 They can be changed or cleared in the overlay under Shortcuts. While simple clips is running, other apps don't receive these keys.

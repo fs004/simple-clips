@@ -47,6 +47,7 @@ fn main() { unsafe {
             return log!("name-of {p} -> \"{n}\" profile=\"{}\" game={}", games::profile_name(&p), game as i32);
         },
         "--uninstall" => plan.remove = true, "--quiet" => plan.quiet = true, "--updated" => update::UPDATED.store(true, std::sync::atomic::Ordering::Relaxed),
+        "--reopen" => if let Some(n) = args.next().and_then(|n| n.parse().ok()) { update::REOPEN.store(n, std::sync::atomic::Ordering::Relaxed) },
         "--dir" => plan.dir = args.next().unwrap_or_default(), "--name" => plan.name = args.next().unwrap_or_default(),
         "--after" => if let Some(p) = args.next().and_then(|p| p.parse().ok()) { setup::wait_for(p, 120_000); }, // the copy that started this one
         _ => {}
