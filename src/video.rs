@@ -24,6 +24,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Threading::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
 #[derive(Clone, Copy, Default)]
@@ -71,6 +72,37 @@ fn gdi_grab(m: HMONITOR, o: &ShotOptions) -> Option<Image> { unsafe {
     out
 } }
 
+fn pointer_shape(g: &Gpu, c: HCURSOR) -> Option<Cursor> { unsafe {
+    let copy = CopyIcon(HICON(c.0)).ok()?; // its owner may drop it at any time
+    let mut i = ICONINFO::default();
+    let ok = GetIconInfo(copy, &mut i).is_ok();
+    _ = DestroyIcon(copy);
+    if !ok { return None }
+    let dc = GetDC(None);
+    let read = |b: HBITMAP| {
+        let mut d = BITMAP::default();
+        if b.is_invalid() || GetObjectW(b.into(), size_of::<BITMAP>() as i32, Some(&mut d as *mut _ as _)) == 0 { return None }
+        let mut bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: d.bmWidth, biHeight: -d.bmHeight, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        let mut px = vec![0u32; (d.bmWidth * d.bmHeight) as usize];
+        (GetDIBits(dc, b, 0, d.bmHeight as u32, Some(px.as_mut_ptr() as _), &mut bi, DIB_RGB_COLORS) > 0).then_some((px, d.bmWidth, d.bmHeight))
+    };
+    let (mask, color) = (read(i.hbmMask), read(i.hbmColor));
+    ReleaseDC(None, dc);
+    _ = DeleteObject(i.hbmMask.into()); _ = DeleteObject(i.hbmColor.into());
+    let (mask, w, mh) = mask?;
+    let h = if color.is_some() { mh } else { mh / 2 }; // without colours: the mask, and what to draw below it
+    let n = (w * h) as usize;
+    let (mut normal, mut inv, mut has) = (vec![0u32; n], vec![0u32; n], false);
+    match color {
+        Some((c, cw, ch)) if (cw, ch) == (w, h) => if c.iter().any(|p| p >> 24 != 0) { normal = c } else {
+            for k in 0..n { if mask[k] & 0xffffff == 0 { normal[k] = c[k] | 0xff000000 } else if c[k] & 0xffffff != 0 { inv[k] = c[k] | 0xff000000; has = true } }
+        },
+        Some(_) => return None,
+        None => for k in 0..n { match (mask[k] & 1 != 0, mask[k + n] & 1 != 0) { (false, x) => normal[k] = if x { 0xffffffff } else { 0xff000000 }, (true, true) => { inv[k] = 0xffffffff; has = true } _ => {} } },
+    }
+    Some(Cursor { normal: g.texture(w, h, Some(&normal)).ok(), invert: if has { g.texture(w, h, Some(&inv)).ok() } else { None }, w, h, hot: POINT { x: i.xHotspot as i32, y: i.yHotspot as i32 }, ..Default::default() })
+} }
+
 fn find_output(m: HMONITOR) -> Result<(IDXGIAdapter1, IDXGIOutput6)> { unsafe {
     let f: IDXGIFactory1 = CreateDXGIFactory1().at("CreateDXGIFactory1")?;
     let mut i = 0;
@@ -89,8 +121,8 @@ struct Shot { stage: ID3D11Texture2D, w: i32, h: i32, age: i32 }
 struct Pipeline<'a> {
     v: &'a Video, set: Arc<Settings>, cursor: bool, mon: HMONITOR, gpu: Gpu, output: IDXGIOutput6, dup: Option<IDXGIOutputDuplication>, out: Option<Stream>,
     /// Size of the last picture that came in, and of the screen when we began
-    src: (i32, i32), base: (i32, i32), hdr: bool, sdr_scale: f32, cur: Cursor,
-    cap: ScreenCapture, shot_cap: ScreenCapture, use_dup: bool, dirty: bool, game_up: bool, display_gen: i32, probe_hits: i32,
+    src: (i32, i32), base: (i32, i32), hdr: bool, sdr_scale: f32, cur: Cursor, /** The pointer `cur` was made from */ shape: HCURSOR,
+    cap: ScreenCapture, shot_cap: ScreenCapture, use_dup: bool, /** When the pointer was last on this screen */ pointer_at: i64, /** Duplication failed: not before this */ no_dup: i64, dirty: bool, game_up: bool, display_gen: i32, probe_hits: i32,
     last_new: i64, probe_end: i64, next_probe: i64, shot_since: i64, next_dup: i64, missed_at: i64, have_image: bool, resized: bool, shot: Option<Shot>,
 }
 
@@ -99,8 +131,8 @@ impl<'a> Pipeline<'a> {
         let (ad, output) = find_output(mon).at("FindOutput")?;
         let r = unsafe { output.GetDesc()? }.DesktopCoordinates;
         let p = Self {
-            v, cursor: set.cursor, set, mon, gpu: Gpu::new(&ad)?, output, dup: None, out: None, src: (0, 0), base: (r.right - r.left, r.bottom - r.top), hdr: false, sdr_scale: 1., cur: Cursor::default(),
-            cap: ScreenCapture::default(), shot_cap: ScreenCapture::default(), use_dup: false, dirty: false, game_up: false, display_gen: VIDEO.display_gen.load(Relaxed), probe_hits: 0,
+            v, cursor: set.cursor, set, mon, gpu: Gpu::new(&ad)?, output, dup: None, out: None, src: (0, 0), base: (r.right - r.left, r.bottom - r.top), hdr: false, sdr_scale: 1., cur: Cursor::default(), shape: HCURSOR::default(),
+            cap: ScreenCapture::default(), shot_cap: ScreenCapture::default(), use_dup: false, pointer_at: 0, no_dup: 0, dirty: false, game_up: false, display_gen: VIDEO.display_gen.load(Relaxed), probe_hits: 0,
             last_new: 0, probe_end: 0, next_probe: 0, shot_since: 0, next_dup: 0, missed_at: 0, have_image: false, resized: false, shot: None,
         };
         Ok((p, ad))
@@ -188,6 +220,24 @@ impl<'a> Pipeline<'a> {
         { let mut m = lock(&self.v.m); m.shot = img; m.shot_want = None; m.shot_done = true }
         self.v.cv.notify_all();
     }
+    fn pointer_here(&self) -> bool {
+        let (mut i, r) = (CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() }, monitor_info(self.mon).rcMonitor);
+        unsafe { GetCursorInfo(&mut i) }.is_ok() && i.flags == CURSOR_SHOWING && unsafe { PtInRect(&r, i.ptScreenPos) }.as_bool()
+    }
+    /// Where the pointer is and what it looks like, for graphics capture: that leaves it out.
+    fn follow_pointer(&mut self) { unsafe {
+        let mut i = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
+        self.cur.visible = GetCursorInfo(&mut i).is_ok() && i.flags == CURSOR_SHOWING && !i.hCursor.is_invalid();
+        if !self.cur.visible { return }
+        if i.hCursor != self.shape {
+            self.shape = i.hCursor;
+            let (at, visible) = (self.cur.pos, self.cur.visible);
+            self.cur = pointer_shape(&self.gpu, i.hCursor).unwrap_or_default();
+            (self.cur.pos, self.cur.visible) = (at, visible);
+        }
+        let r = monitor_info(self.mon).rcMonitor;
+        self.cur.pos = POINT { x: i.ptScreenPos.x - self.cur.hot.x - r.left, y: i.ptScreenPos.y - self.cur.hot.y - r.top };
+    } }
     fn load_cursor(&mut self, dup: &IDXGIOutputDuplication, bytes: u32) {
         let (mut b, mut need, mut si) = (vec![0u8; bytes as usize], 0, DXGI_OUTDUPL_POINTER_SHAPE_INFO::default());
         if unsafe { dup.GetFramePointerShape(bytes, b.as_mut_ptr() as _, &mut need, &mut si) }.is_err() { return }
@@ -207,6 +257,7 @@ impl<'a> Pipeline<'a> {
             }
         } }
         let (w, h) = (w as i32, h as i32);
+        self.shape = HCURSOR::default();
         self.cur = Cursor { normal: self.gpu.texture(w, h, Some(&n)).ok(), invert: if has { self.gpu.texture(w, h, Some(&inv)).ok() } else { None }, w, h, ..self.cur };
     }
 
@@ -215,21 +266,31 @@ impl<'a> Pipeline<'a> {
         let g = VIDEO.display_gen.load(Relaxed);
         if self.display_gen != g { self.display_gen = g; self.reopen(); self.next_dup = now + 1_000_000 }
         if self.use_dup { return self.capture_dup(now) }
+        // While graphics capture runs, Windows stops using the graphics card's own mouse pointer and draws it 60 times a second, even
+        // when it is left out of the picture. Duplication doesn't do that but costs a fast game more, so it only runs with the pointer out.
+        if self.pointer_here() { self.pointer_at = now }
+        if self.pointer_at != 0 && now - self.pointer_at < HNS && now >= self.no_dup {
+            if self.cap.running() { self.cap.stop(); self.shot_cap.stop(); self.dup = None; self.dirty = false; self.next_dup = now }
+            let r = self.capture_dup(now);
+            self.still(now);
+            return r;
+        }
         if !self.cap.running() {
             if now < self.next_dup { return Ok(()) }
-            if self.read_hdr().is_err() || !self.cap.start(&self.gpu.dev, self.mon, self.hdr, self.cursor) { self.use_dup = true; return self.capture_dup(now) }
+            self.dup = None;
+            if self.read_hdr().is_err() || !self.cap.start(&self.gpu.dev, self.mon, self.hdr) { self.use_dup = true; return self.capture_dup(now) }
             self.last_new = now;
             self.dirty = false;
             if !self.have_image { for _ in 0..60 { self.dirty = self.cap.latest(); if self.dirty || self.cap.closed() { break } sleep(2) } }
         }
         unsafe { self.gpu.dev.GetDeviceRemovedReason()? };
-        self.cap.cursor(self.cursor);
         self.dirty |= self.cap.latest();
         if self.cap.closed() { self.cap.stop(); self.dirty = false; self.next_dup = now + 2_500_000; return Ok(()) }
         if self.dirty && !self.v.hold.load(Relaxed) && self.take(None) { self.dirty = false; self.last_new = now; self.dup = None }
         self.still(now);
         self.seed();
         self.probe(now);
+        if self.cursor { self.follow_pointer() }
         Ok(())
     }
     /// A screenshot gets a capture of its own for a moment: it has its own say about the cursor, and is sure to be up to date.
@@ -240,9 +301,10 @@ impl<'a> Pipeline<'a> {
         if !self.shot_cap.running() {
             if now - self.shot_since < 1_000_000 { return }
             self.shot_since = now;
-            if !self.shot_cap.start(&self.gpu.dev, self.mon, self.hdr, o.cursor) { return }
+            if !self.shot_cap.start(&self.gpu.dev, self.mon, self.hdr) { return }
         }
         if !self.shot_cap.latest() { return }
+        if o.cursor { self.follow_pointer() }
         self.render_shot(None, o);
         unsafe { self.gpu.ctx.Flush() };
         self.shot_cap.stop();
@@ -273,11 +335,11 @@ impl<'a> Pipeline<'a> {
         if self.dup.is_none() {
             if now < self.next_dup { return Ok(()) }
             if let Err(e) = self.open_dup() {
-                self.next_dup = now + 2_500_000; self.use_dup = false;
+                self.next_dup = if self.use_dup { now + 2_500_000 } else { now }; self.no_dup = now + 25_000_000; self.use_dup = false;
                 return if e.code() == DXGI_ERROR_DEVICE_REMOVED || e.code() == DXGI_ERROR_DEVICE_RESET { Err(e) } else { Ok(()) };
             }
         }
-        let (want, hold) = (if self.shot.is_none() { lock(&self.v.m).shot_want } else { None }, self.v.hold.load(Relaxed));
+        let (want, hold) = (if self.use_dup && self.shot.is_none() { lock(&self.v.m).shot_want } else { None }, self.v.hold.load(Relaxed));
         let (d, fi, res) = match self.acquire() {
             Ok(f) => f,
             Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => { // still since a held frame: catch up

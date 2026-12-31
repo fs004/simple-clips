@@ -36,9 +36,9 @@ fn supported() -> bool {
     })
 }
 
-struct Running { dev: IDirect3DDevice, _item: GraphicsCaptureItem, pool: Direct3D11CaptureFramePool, ses: GraphicsCaptureSession, frame: Option<Direct3D11CaptureFrame>, tex: Option<ID3D11Texture2D>, size: SizeInt32, fmt: DirectXPixelFormat, closed: Arc<AtomicBool>, cursor: bool }
+struct Running { dev: IDirect3DDevice, _item: GraphicsCaptureItem, pool: Direct3D11CaptureFramePool, ses: GraphicsCaptureSession, frame: Option<Direct3D11CaptureFrame>, tex: Option<ID3D11Texture2D>, size: SizeInt32, fmt: DirectXPixelFormat, closed: Arc<AtomicBool>}
 impl Running {
-    fn new(dev: &ID3D11Device, m: HMONITOR, hdr: bool, cursor: bool) -> Result<Self> { unsafe {
+    fn new(dev: &ID3D11Device, m: HMONITOR, hdr: bool) -> Result<Self> { unsafe {
         let dev: IDirect3DDevice = CreateDirect3D11DeviceFromDXGIDevice(&dev.cast::<IDXGIDevice>()?)?.cast()?;
         let item: GraphicsCaptureItem = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForMonitor(m)?;
         let closed = Arc::new(AtomicBool::new(false));
@@ -48,9 +48,10 @@ impl Running {
         let size = item.Size()?;
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&dev, fmt, BUFFERS, size)?;
         let ses = pool.CreateCaptureSession(&item)?;
-        let r = Self { dev, _item: item, pool, ses, frame: None, tex: None, size, fmt, closed, cursor };
+        let r = Self { dev, _item: item, pool, ses, frame: None, tex: None, size, fmt, closed };
         r.ses.SetIsBorderRequired(false)?;
-        r.ses.SetIsCursorCaptureEnabled(cursor)?;
+        // `Pipeline::follow_pointer` adds the pointer.
+        r.ses.SetIsCursorCaptureEnabled(false)?;
         // Every picture, please. The default is a hidden limit of 60 a second, and any limit drops frames of games that run close to it.
         if has("MinUpdateInterval") { r.ses.SetMinUpdateInterval(windows_time::TimeSpan::from_micros(100))? }
         r.ses.StartCapture()?;
@@ -78,16 +79,15 @@ impl Drop for Running { fn drop(&mut self) { self.tex = None; if let Some(f) = s
 pub struct ScreenCapture(Option<Running>);
 impl ScreenCapture {
     /// False: not available here.
-    pub fn start(&mut self, dev: &ID3D11Device, m: HMONITOR, hdr: bool, cursor: bool) -> bool {
+    pub fn start(&mut self, dev: &ID3D11Device, m: HMONITOR, hdr: bool) -> bool {
         self.stop();
         if !supported() { return false }
-        match Running::new(dev, m, hdr, cursor) { Ok(r) => { self.0 = Some(r); true } Err(e) => { log!("video: graphics capture {}", Hr(&e)); false } }
+        match Running::new(dev, m, hdr) { Ok(r) => { self.0 = Some(r); true } Err(e) => { log!("video: graphics capture {}", Hr(&e)); false } }
     }
     pub fn stop(&mut self) { self.0 = None }
     pub fn running(&self) -> bool { self.0.is_some() }
     /// The screen went away.
     pub fn closed(&self) -> bool { self.0.as_ref().is_some_and(|r| r.closed.load(Relaxed)) }
-    pub fn cursor(&mut self, on: bool) { if let Some(r) = &mut self.0 && r.cursor != on { r.cursor = on; _ = r.ses.SetIsCursorCaptureEnabled(on) } }
     /// True: there is a newer picture; `texture()` stays valid until the next one or `stop()`.
     pub fn latest(&mut self) -> bool {
         let Some(r) = &mut self.0 else { return false };

@@ -1229,7 +1229,9 @@ fn close() { unsafe {
     s.closing.set(true); s.t0.set(now());
     let (f, h, prev) = (GetForegroundWindow(), s.h.get(), s.prev.get());
     if (f == h || (s.tries.get() > 0 && (f.is_invalid() || f == prev))) && IsWindow(Some(prev)).as_bool() { // hand focus back to the game
-        if s.owned.get() && IsIconic(prev).as_bool() { _ = ShowWindowAsync(prev, SW_RESTORE); }
+        if IsIconic(prev).as_bool() { // games in Fullscreen minimise themselves when they lose the keyboard
+            _ = ShowWindowAsync(prev, SW_RESTORE);
+        }
         _ = SetForegroundWindow(prev);
     }
     if settings().animations { SetTimer(Some(h), 1, 10, None); } else { _ = ShowWindow(h, SW_HIDE); post(h, WM_TIMER, 1, 0); } // posted: we may be inside one of its messages
@@ -1365,6 +1367,9 @@ pub fn toggle() { unsafe {
     s.t0.set(now());
     _ = ClipCursor(None);
     if app::testing() { _ = ShowWindow(h, SW_SHOWNA); } else { _ = ShowWindow(h, SW_SHOW); _ = SetForegroundWindow(h); focus(h) }
+    // Games hide the pointer while you aim, and it would stay hidden until it is over the overlay.
+    let mut c = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
+    if !app::testing() && GetCursorInfo(&mut c).is_ok() && c.flags != CURSOR_SHOWING { _ = SetCursorPos(r.left + px(WIDTH / 2.), (r.top + r.bottom) / 2); }
     if slide { SetTimer(Some(h), 1, 10, None); }
     SetTimer(Some(h), 2, 40, None);
     recents_changed();

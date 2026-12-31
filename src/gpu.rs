@@ -21,9 +21,9 @@ pub fn made<T>(f: impl FnOnce(Option<*mut Option<T>>) -> Result<()>) -> Result<T
 pub struct Consts { src_size: [f32; 2], inv_src: [f32; 2], rect: [f32; 4], hdr_scale: f32, sharp: f32, step: [f32; 2] }
 pub struct Tex { pub t: ID3D11Texture2D, pub srv: ID3D11ShaderResourceView, rtv: Option<ID3D11RenderTargetView> }
 impl Tex { pub fn target(&self) -> &ID3D11RenderTargetView { self.rtv.as_ref().unwrap() } }
-/// The mouse pointer as duplication reports it.
+/// The mouse pointer: `pos` is its top left corner on the screen being recorded.
 #[derive(Default)]
-pub struct Cursor { pub normal: Option<Tex>, pub invert: Option<Tex>, pub w: i32, pub h: i32, pub visible: bool, pub pos: POINT }
+pub struct Cursor { pub normal: Option<Tex>, pub invert: Option<Tex>, pub w: i32, pub h: i32, pub visible: bool, pub pos: POINT, /** The point in it that points */ pub hot: POINT }
 
 #[derive(Clone, Copy)]
 pub enum Shader { Scale, Y, Uv }
