@@ -17,6 +17,7 @@ mod ring;
 mod settings;
 mod setup;
 mod sidebar;
+mod sound;
 mod toast;
 mod update;
 mod video;

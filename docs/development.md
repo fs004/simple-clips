@@ -9,6 +9,7 @@ If simple clips is running from this folder it keeps running; reopen it to get t
 | `src/wgc.rs`, `src/video.rs`, `src/gpu.rs`, `src/shaders.hlsl` | Screen capture, GPU scaling |
 | `src/encoder.rs`, `src/bitstream.rs` | Hardware encoder |
 | `src/audio.rs` | Speakers and mic; noise suppression, mix and AAC for clips and recordings |
+| `src/sound.rs` | Sound effects |
 | `src/ring.rs`, `src/mp4.rs` | Disk-backed replay buffer, MP4 writer |
 | `src/games.rs` | Game detection and folder names |
 | `src/settings.rs`, `src/common.rs` | Settings, helpers |

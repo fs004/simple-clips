@@ -228,7 +228,7 @@ impl RecFile {
         head.u32(1); head.str("mdat"); head.u64(0);
         let f = unsafe { CreateFileW(&w(&self.path), GENERIC_WRITE.0, FILE_SHARE_READ, None, CREATE_ALWAYS, FILE_FLAG_SEQUENTIAL_SCAN, None) }.ok().map(File);
         let put = |b: &[u8]| f.as_ref().is_some_and(|f| f.write(b));
-        if !put(&head.0) { Self::fail(&mut lock(&self.m), "Can't write to the gallery folder") }
+        if put(&head.0) { app::recording_began() } else { Self::fail(&mut lock(&self.m), "Can't write to the gallery folder") }
         let (mut bytes, mut bad, mut n) = (0u64, false, 0u32);
         let (mut tracks, mut err, last) = loop {
             let b = {

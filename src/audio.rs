@@ -24,7 +24,7 @@ use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Threading::*;
-use windows::Win32::System::Variant::VT_LPWSTR;
+use windows::Win32::System::Variant::{VT_BLOB, VT_LPWSTR};
 use windows::core::*;
 
 const RATE: i64 = 48000;
@@ -130,6 +130,83 @@ impl Source {
         Ok(())
     } }
 }
+
+/// The same sound without our own, from Windows' process loopback. It is sample for sample what `Source` gets, only stamped a little
+/// later, but it covers every device and not just the chosen one. So it only runs, and stands in, while a sound of ours plays.
+struct Clean { c: IAudioClient, cap: IAudioCaptureClient, since: i64, s: Vec<f32>, stamps: Vec<i64>, /** Position of the first sample */ base: i64 }
+#[implement(IActivateAudioInterfaceCompletionHandler)]
+struct Activated(std::sync::mpsc::Sender<()>);
+impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl { fn ActivateCompleted(&self, _: Ref<'_, IActivateAudioInterfaceAsyncOperation>) -> Result<()> { _ = self.0.send(()); Ok(()) } }
+impl Clean {
+    /// How much later it is stamped, unless the sound itself tells.
+    const LATE: i64 = 781;
+    fn open() -> Result<Self> { unsafe {
+        let mut a = AUDIOCLIENT_ACTIVATION_PARAMS { ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, ..Default::default() };
+        a.Anonymous.ProcessLoopbackParams = AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS { TargetProcessId: GetCurrentProcessId(), ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE };
+        let mut v = std::mem::ManuallyDrop::new(PROPVARIANT::default()); // it points to `a`, which isn't its to free
+        let i = &mut *v.Anonymous.Anonymous;
+        i.vt = VT_BLOB;
+        i.Anonymous.blob = BLOB { cbSize: size_of_val(&a) as u32, pBlobData: &mut a as *mut _ as *mut u8 };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let done: IActivateAudioInterfaceCompletionHandler = Activated(tx).into();
+        let op = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, &IAudioClient::IID, Some(&*v), &done)?;
+        if rx.recv_timeout(Duration::from_millis(300)).is_err() { return Err(E_FAIL.into()) }
+        let (mut hr, mut u) = (S_OK, None);
+        op.GetActivateResult(&mut hr, &mut u)?;
+        hr.ok()?;
+        let c: IAudioClient = u.ok_or(E_POINTER)?.cast()?;
+        let f = WAVEFORMATEX { wFormatTag: 3 /* float */, nChannels: 2, nSamplesPerSec: RATE as u32, nAvgBytesPerSec: RATE as u32 * 8, nBlockAlign: 8, wBitsPerSample: 32, cbSize: 0 };
+        c.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 10_000_000, 0, &f, None)?;
+        let cap = c.GetService()?;
+        c.Start()?;
+        Ok(Self { c, cap, since: now(), s: vec![], stamps: vec![], base: 0 })
+    } }
+    fn len(&self) -> i64 { self.s.len() as i64 / 2 }
+    fn read(&mut self, epoch: i64) -> Result<()> { unsafe {
+        while self.cap.GetNextPacketSize()? > 0 {
+            let (mut n, mut p, mut fl, mut qpc) = (0u32, std::ptr::null_mut(), 0u32, 0u64);
+            self.cap.GetBuffer(&mut p, &mut n, &mut fl, None, Some(&mut qpc))?;
+            self.stamps.push((qpc as i64 - epoch) * 6 / 1250 - self.len());
+            let len = n as usize * 2;
+            if fl & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || p.is_null() { self.s.resize(self.s.len() + len, 0.) } else { self.s.extend_from_slice(std::slice::from_raw_parts(p as *const f32, len)) }
+            self.cap.ReleaseBuffer(n)?;
+        }
+        Ok(())
+    } }
+    /// Finds the same moment in what `Source` got, of which everything from `from` on is still there.
+    fn line_up(&mut self, ts: &mut Timeline, from: i64) {
+        self.stamps.sort_unstable();
+        let (n, first) = (self.len(), self.stamps.get(self.stamps.len() / 2).copied().unwrap_or(0));
+        self.base = first - Self::LATE;
+        let m = n.min(2048);
+        let w = &self.s[((n - m) * 2) as usize..];
+        let power: f32 = w.iter().map(|v| v * v).sum();
+        if power < m as f32 * 1e-9 { return } // silence
+        let mut best = (f32::MAX, 0);
+        for l in -2400..=960 {
+            let at = first + l + n - m;
+            if at < from || at + m > ts.end { continue }
+            let mut e = 0.;
+            for (i, w) in w.chunks_exact(2).enumerate() { let t = ts.at(at + i as i64); e += (t[0] - w[0]).powi(2) + (t[1] - w[1]).powi(2); if e >= best.0 { break } }
+            if e < best.0 { best = (e, l) }
+        }
+        if best.0 < power * 0.5 { self.base = first + best.1 }
+        if best.0 > power * 0.01 { log!("audio: another device plays too, or the sound without ours doesn't line up ({:.0} %)", (best.0 / power).min(9.99) * 100.) }
+    }
+    /// Stands in for the samples from `pos` on that are in `range`.
+    fn patch(&self, pos: i64, o: &mut [f32], range: std::ops::Range<i64>) {
+        for (p, o) in (pos..).zip(o.chunks_exact_mut(2)) {
+            let i = p - self.base;
+            if range.contains(&p) && i >= 0 { if i < self.len() { o.copy_from_slice(&self.s[i as usize * 2..][..2]) } else { o.fill(0.) } }
+        }
+    }
+}
+impl Drop for Clean { fn drop(&mut self) { unsafe { _ = self.c.Stop() } } }
+/// What `Audio::shield` and the audio thread tell each other.
+#[derive(Default)]
+struct Shield { state: Guard, /** Where our sound plays */ device: String, from: i64, /** 0: still playing */ until: i64 }
+#[derive(Default, PartialEq, Clone, Copy)]
+enum Guard { #[default] Idle, Asked, Ready, Failed }
 
 struct Denoiser(*mut c_void);
 impl Denoiser { fn new() -> Self { Self(unsafe { rnnoise_create(std::ptr::null_mut()) }) } fn run(&mut self, x: &[f32; FRAME], y: &mut [f32; FRAME]) -> f32 { unsafe { rnnoise_process_frame(self.0, y.as_mut_ptr(), x.as_ptr()) } } }
@@ -359,20 +436,54 @@ fn make_wav(s: &[f32]) -> Vec<u8> {
 
 pub struct Audio {
     thread: Mutex<Option<JoinHandle<()>>>, run: AtomicBool, recording: AtomicBool, level: AtomicU32, voice: AtomicU32, hurry_until: AtomicI64, wm: Mutex<()>, wake: Condvar,
+    shield: Mutex<Shield>,
     pub mic_ok: AtomicBool,
     /// Someone is looking at the level meter until then
     pub meter_until: AtomicI64,
     /// 0 idle, 1 recording, 2 playing
     pub test: AtomicI32,
 }
-pub static AUDIO: Audio = Audio { thread: Mutex::new(None), run: AtomicBool::new(false), recording: AtomicBool::new(false), level: AtomicU32::new(0), voice: AtomicU32::new(0), hurry_until: AtomicI64::new(0), wm: Mutex::new(()), wake: Condvar::new(), mic_ok: AtomicBool::new(true), meter_until: AtomicI64::new(0), test: AtomicI32::new(0) };
+pub static AUDIO: Audio = Audio { thread: Mutex::new(None), run: AtomicBool::new(false), recording: AtomicBool::new(false), level: AtomicU32::new(0), voice: AtomicU32::new(0), hurry_until: AtomicI64::new(0), wm: Mutex::new(()), wake: Condvar::new(), shield: Mutex::new(Shield { state: Guard::Idle, device: String::new(), from: 0, until: 0 }), mic_ok: AtomicBool::new(true), meter_until: AtomicI64::new(0), test: AtomicI32::new(0) };
 
 impl Audio {
     /// `record` off: only runs the mic, for the level meter.
-    pub fn start(&'static self, record: bool) { self.stop(); self.recording.store(record, Relaxed); self.run.store(true, Relaxed); *lock(&self.thread) = Some(std::thread::spawn(move || self.main(record))) }
+    pub fn start(&'static self, record: bool) { self.stop(); *lock(&self.shield) = Shield::default(); self.recording.store(record, Relaxed); self.run.store(true, Relaxed); *lock(&self.thread) = Some(std::thread::spawn(move || self.main(record))) }
     pub fn stop(&self) { self.nudge(|| self.run.store(false, Relaxed)); if let Some(t) = lock(&self.thread).take() { _ = t.join() } self.meter(0., 0.); self.test.store(0, Relaxed) }
     /// Something is about to be saved: hand over the sound quickly for a moment.
     pub fn hurry(&self) { self.nudge(|| self.hurry_until.store(now() + 15_000_000, Relaxed)) }
+    /// A sound of ours is about to play on `device`: keep it out of the recording until `unshield`. False if that can't be done.
+    pub fn shield(&self, device: &str) -> bool {
+        if !self.running() || !self.recording() { return true }
+        { let mut s = lock(&self.shield); s.state = Guard::Asked; s.device = device.into(); s.until = 0 }
+        self.hurry();
+        for _ in 0..100 {
+            let mut s = lock(&self.shield);
+            if !self.running() { s.state = Guard::Idle; return true }
+            match s.state {
+                Guard::Asked => {}
+                Guard::Failed => { s.state = Guard::Idle; return false }
+                _ => { if s.from == 0 { s.from = now() - 200_000 } return true } // the one before may not have been written yet
+            }
+            drop(s);
+            sleep(5);
+        }
+        lock(&self.shield).state = Guard::Idle;
+        false
+    }
+    pub fn unshield(&self) { lock(&self.shield).until = now() + 800_000 }
+    /// The audio thread's side of it.
+    fn guard(&self, clean: &mut Option<Clean>, sys: &Source, ts: &mut Timeline, epoch: i64, mixed: i64) {
+        let mut s = lock(&self.shield);
+        if s.state == Guard::Asked && clean.is_none() {
+            // Recording another device, or nothing: our sound isn't in there.
+            if sys.dev.is_none() || sys.open_id != s.device { s.state = Guard::Ready } else { match Clean::open() { Ok(c) => *clean = Some(c), Err(e) => { log!("audio: without our sounds {}", Hr(&e)); s.state = Guard::Failed } } }
+        }
+        if let Some(c) = clean {
+            if let Err(e) = c.read(epoch) { log!("audio: without our sounds {}", Hr(&e)); if s.state == Guard::Asked { s.state = Guard::Failed } *clean = None }
+            else if s.state == Guard::Asked && (c.base != 0 || c.len() >= RATE / 12 || now() - c.since > 1_500_000) { if c.base == 0 { c.line_up(ts, mixed) } s.state = Guard::Ready }
+        }
+        if s.state != Guard::Asked && s.until != 0 && now() > s.until + 5_000_000 { *clean = None; *s = Shield::default() }
+    }
     fn nudge(&self, f: impl Fn()) { { let _l = lock(&self.wm); f() } self.wake.notify_all() }
     pub fn running(&self) -> bool { self.run.load(Relaxed) }
     pub fn recording(&self) -> bool { self.recording.load(Relaxed) }
@@ -391,6 +502,7 @@ impl Audio {
         let (epoch, mut mixed, mut last_mic, mut rested) = (now(), 0i64, S_OK, false);
         let (mut test, mut wav, mut raw, mut test_end) = (Vec::<f32>::new(), Vec::new(), Vec::new(), 0);
         let (separate, mut live, mut recent) = (settings().separate_tracks, None::<Render>, VecDeque::<Block>::new());
+        let mut clean = None::<Clean>;
         let mut rec = |track: u8, pos: i64, d: &[u8]| REC.on_packet(track, epoch + pos * 1250 / 6, true, d);
         while self.running() {
             let s = settings();
@@ -402,6 +514,7 @@ impl Audio {
             rested = rest;
             if rest { if sys.dev.is_some() { sys.close() } }
             else if record { sys.choose(&s.sys_device); _ = sys.poll(epoch, |p, d| ts.add(p, d)) }
+            self.guard(&mut clean, &sys, &mut ts, epoch, mixed);
             if !look { meter.level = 0.; meter.voice = 0. }
             if s.mic_on && (!rest || look) {
                 mic.choose(&s.mic_device);
@@ -433,10 +546,12 @@ impl Audio {
                 let (ready, n) = ((now() - epoch) * 6 / 1250 - RATE * 3 / 20, BLOCK as i64);
                 if ready - mixed > RATE * 2 { mixed = ready / n * n } // woke from sleep
                 let vol = s.sys_volume as f32 / 100.;
+                let ours = { let s = lock(&self.shield); let at = |t: i64| (t - epoch) * 6 / 1250; if s.from == 0 { 0..0 } else { at(s.from)..if s.until == 0 { i64::MAX } else { at(s.until) } } };
                 while mixed + n <= ready {
                     let mut b = if recent.len() >= 47 { recent.pop_front().unwrap() } else { Block { pos: 0, sys: vec![], mic: vec![], set } };
                     b.pos = mixed; b.set = set; b.sys.resize(BLOCK * 2, 0.); b.mic.resize(BLOCK, 0.);
                     ts.take(mixed, &mut b.sys); tm.take(mixed, &mut b.mic);
+                    if let Some(c) = &clean { c.patch(mixed, &mut b.sys, ours.clone()) }
                     if vol != 1. { for s in &mut b.sys { *s *= vol } }
                     let at = epoch + mixed * 1250 / 6;
                     pack(&mut raw, &b.sys, set); RING.append(1, at, true, &raw);

@@ -70,7 +70,7 @@ enum Drag { #[default] No, Bar, Slider(i32), /** The colour picker's square */ S
 struct State {
     h: Cell<HWND>, canvas: RefCell<Option<Canvas>>, m: Mouse, after: RefCell<Option<Job>>,
     scale: Cell<f32>, height: Cell<f32>, y: Cell<f32>, scroll: Cell<f32>, content: Cell<f32>, /** From where to where the update setting covers the page */ cover: Cell<(f32, f32)>, anim: Cell<f32>, t0: Cell<i64>, closing: Cell<bool>, /** A dialog of ours is up */ modal: Cell<bool>, mon: Cell<RECT>,
-    prev: Cell<HWND>, /** A game had the screen to itself */ owned: Cell<bool>, tries: Cell<i32>, settle: Cell<i64>, next_try: Cell<i64>,
+    prev: Cell<HWND>, /** A game had the screen to itself */ owned: Cell<bool>, /** It was minimised for the overlay */ full: Cell<bool>, tries: Cell<i32>, settle: Cell<i64>, next_try: Cell<i64>,
     /// The open section and device list
     open: Cell<&'static str>, drop: Cell<&'static str>, sec_h: RefCell<HashMap<&'static str, f32>>, sec_top: Cell<f32>,
     edit: Cell<i32>, edit_text: RefCell<String>, edit_done: Cell<bool>, drag: Cell<Drag>, drag_val: Cell<i32>, grab: Cell<f32>, /** What the colour picker points at: a grey has no hue of its own */ hsv: Cell<(f32, f32, f32)>,
@@ -869,6 +869,7 @@ impl Ui {
         p.text("simple clips", rc(PAD + 32., self.y(), 200., self.y() + 28.), 0xffffff, 18., BOLD);
         self.close_cross();
         self.gap(46.);
+        if st.full.get() { self.note("Your game was minimized: the overlay only shows over games in borderless fullscreen or a window. Esc goes back to the game."); self.gap(6.) }
         // Recent clips. All three stand on the same baseline, though their sizes differ.
         let y = self.y();
         p.text("Recent", rc(PAD, y, 86., y + 24.), 0xf2f2f2, 16., PLAIN);
@@ -1039,9 +1040,11 @@ impl Ui {
             self.end_section();
         }
         self.line();
-        if self.section(9006, "General", "Accent color, animations") {
+        if self.section(9006, "General", "Accent color, sounds, animations") {
             if self.color_row(150, "Accent color", &mut s.accent) { commit(&s) }
+            switch!(151, "Sound effects", "Play with notifications, but aren't recorded in clips", sounds);
             switch!(140, "Show animations", "Slides the overlay and notifications in and out", animations);
+            self.note("The overlay can only show over games in borderless fullscreen or a window. In Fullscreen, opening it minimizes the game, and notifications go to your second monitor.");
             self.end_section();
         }
         self.line();
@@ -1209,8 +1212,7 @@ pub fn on_picture(m: Box<Picture>) {
 }
 
 // ---- window ------------------------------------------------------------------
-/// A game in exclusive fullscreen usually lets go of the screen when the overlay takes the focus. One that doesn't, or that takes
-/// the screen straight back, is minimised for as long as the overlay is open.
+/// A game in Fullscreen is minimised when the overlay opens. One that takes the screen straight back is minimised again.
 fn keep_visible() { unsafe {
     let s = s();
     if !s.owned.get() || s.closing.get() || app::testing() { return }
@@ -1222,17 +1224,18 @@ fn keep_visible() { unsafe {
     }
     if f != h && t < s.settle.get() { _ = SetForegroundWindow(h); }
 } }
-fn close() { unsafe {
+fn close() { leave(false) }
+/// `back`: to the game that was minimised for the overlay. It stays minimised otherwise.
+fn leave(back: bool) { unsafe {
     let s = s();
     if !is_open() { return }
     end_rename(true); end_find(); preview::end_rename(true); preview::close(""); end_hotkey(None);
     s.closing.set(true); s.t0.set(now());
     let (f, h, prev) = (GetForegroundWindow(), s.h.get(), s.prev.get());
     if (f == h || (s.tries.get() > 0 && (f.is_invalid() || f == prev))) && IsWindow(Some(prev)).as_bool() { // hand focus back to the game
-        if IsIconic(prev).as_bool() { // games in Fullscreen minimise themselves when they lose the keyboard
-            _ = ShowWindowAsync(prev, SW_RESTORE);
-        }
-        _ = SetForegroundWindow(prev);
+        let away = s.full.get() || IsIconic(prev).as_bool(); // some games in Fullscreen minimise themselves
+        if away && back { _ = ShowWindowAsync(prev, SW_RESTORE); }
+        if !away || back { _ = SetForegroundWindow(prev); }
     }
     if settings().animations { SetTimer(Some(h), 1, 10, None); } else { _ = ShowWindow(h, SW_HIDE); post(h, WM_TIMER, 1, 0); } // posted: we may be inside one of its messages
 } }
@@ -1275,7 +1278,7 @@ fn key_down(k: VIRTUAL_KEY) {
     let editing = s.edit.get() != 0;
     if k == VK_ESCAPE {
         if editing { s.edit.set(0); return refresh() }
-        if !s.confirm.take().is_empty() { refresh() } else if preview::key(k) {} else if s.view.get() != View::Main { go(back()) } else { close() }
+        if !s.confirm.take().is_empty() { refresh() } else if preview::key(k) {} else if s.view.get() != View::Main { go(back()) } else { leave(true) }
         return;
     }
     if editing || preview::key(k) { return }
@@ -1340,7 +1343,7 @@ unsafe extern "system" fn proc(h: HWND, u: u32, a: WPARAM, l: LPARAM) -> LRESULT
         WM_ACTIVATE => {
             let mut o = sent; // our own viewer doesn't count
             while !o.is_invalid() && o != h { o = GetWindow(o, GW_OWNER).unwrap_or_default() }
-            if low(a.0) == WA_INACTIVE && !s.modal.get() && !app::testing() && o.is_invalid() && !(s.owned.get() && now() < s.settle.get()) { close() }
+            if low(a.0) == WA_INACTIVE && !s.modal.get() && !app::testing() && o.is_invalid() && !(s.owned.get() && now() < s.settle.get() && GetAsyncKeyState(VK_LBUTTON.0 as i32) >= 0) { close() } // the game may still be moving: only a click counts
         }
         WM_CLOSE => close(),
         WM_DESTROY => cleanup(),
@@ -1355,10 +1358,19 @@ pub fn toggle() { unsafe {
     if !s.h.get().is_invalid() { _ = DestroyWindow(s.h.get()) }
     register(SIDEBAR, proc);
     s.prev.set(GetForegroundWindow());
-    let (m, r) = overlay_monitor();
+    let (m, mut r) = overlay_monitor();
+    s.full.set(!app::testing() && !s.prev.get().is_invalid() && window_pid(s.prev.get()) != GetCurrentProcessId() && game_fullscreen());
+    let taken = !s.prev.get().is_invalid() && screen_taken(m);
+    if s.full.get() {
+        log!("overlay: minimising {}", target().name);
+        _ = ShowWindowAsync(s.prev.get(), SW_MINIMIZE);
+        for _ in 0..60 { if IsIconic(s.prev.get()).as_bool() && !game_fullscreen() { break } sleep(10) }
+        let n = monitor_info(m).rcMonitor; // the screen is back to its own resolution
+        if n != RECT::default() { r = n }
+    }
     let (slide, t) = (settings().animations, now());
     s.mon.set(r); s.scale.set(scale_of(m)); s.height.set((r.bottom - r.top) as f32 / s.scale.get()); s.scroll.set(0.); s.anim.set(if slide { 0. } else { 1. }); s.t0.set(t);
-    s.owned.set(!s.prev.get().is_invalid() && screen_taken(m)); s.tries.set(0); s.next_try.set(t + 2_000_000); s.settle.set(t + 15_000_000); s.shown_sec.set(-1);
+    s.owned.set(taken || s.full.get()); s.tries.set(0); s.next_try.set(t + 2_000_000); s.settle.set(t + 15_000_000); s.shown_sec.set(-1);
     *s.mics.borrow_mut() = list_devices(true); *s.speakers.borrow_mut() = list_devices(false);
     let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, SIDEBAR, w!("simple clips"), WS_POPUP | WS_CLIPCHILDREN, r.left, r.top, if slide { 1 } else { px(WIDTH) }, r.bottom - r.top, None, None, Some(hinstance()), None) else { return };
     s.h.set(h);

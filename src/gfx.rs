@@ -17,6 +17,7 @@ use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState};
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -212,6 +213,17 @@ pub fn overlay_monitor() -> (HMONITOR, RECT) {
     if r != RECT::default() { return (m, r) }
     let m = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
     (m, crate::games::monitor_info(m).rcMonitor)
+}
+/// Whether a program runs in Fullscreen, not in a window that fills the screen. Windows on top of it stay hidden or make it
+/// minimise itself, even where it doesn't own the screen.
+pub fn game_fullscreen() -> bool { unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN) }
+/// Where notifications go: next to a game in Fullscreen, if there is another screen.
+pub fn notice_monitor() -> (HMONITOR, RECT) {
+    let (m, r) = overlay_monitor();
+    if !game_fullscreen() { return (m, r) }
+    let main = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+    let other = if main != m { Some(main) } else { crate::games::monitors().into_iter().find(|o| *o != m) };
+    other.map_or((m, r), |o| (o, crate::games::monitor_info(o).rcMonitor))
 }
 /// A game in exclusive fullscreen has the screen to itself: no window can show over it.
 pub fn screen_taken(m: HMONITOR) -> bool { unsafe {

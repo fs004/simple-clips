@@ -68,6 +68,8 @@ settings! {
     preview_volume: i32 = 100, "preview_volume";
     /// Slide the overlay and notifications in and out
     animations: bool = false, "animations";
+    /// Short sounds with the notifications about something that worked
+    sounds: bool = true, "sounds";
     /// Ask GitHub for a newer version, at the start and when the overlay opens
     auto_update: bool = true, "check_for_updates";
     /// 0xrrggbb

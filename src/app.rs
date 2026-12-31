@@ -8,6 +8,7 @@ use crate::log;
 use crate::mp4::*;
 use crate::ring::{RING, StreamConfig};
 use crate::settings::*;
+use crate::sound::Sound;
 use crate::toast::{self, Sign, Toast};
 use crate::video::*;
 use crate::{menu, preview, sidebar};
@@ -92,7 +93,7 @@ pub fn set_replay(on: bool) {
     persist(s); sync_engine(false);
     log!("replay: {}", if on { "on" } else { "off" });
     tray(NIM_MODIFY);
-    if on { Toast::new(Sign::On, "Instant Replay is on") } else { Toast::new(Sign::Off, "Instant Replay is off") }.post();
+    if on { Toast::new(Sign::On, "Instant Replay is on").sound(Sound::On) } else { Toast::new(Sign::Off, "Instant Replay is off").sound(Sound::Off) }.post();
     sidebar::refresh();
 }
 pub fn set_mic(on: bool, tell: bool) {
@@ -159,7 +160,7 @@ pub fn save_clip() {
             Ok((file, sec, sound)) => {
                 log!("saved {file} ({sec:.1} s, {:.0} ms, {sound:.0} of it sound)", (now() - at) as f64 / 1e4);
                 post(main_window(), WM_APP_REFRESH, 0, 0);
-                Toast::new(Sign::On, "Instant Replay saved").sub(format!("{name}  ·  {}", length(sec))).thumb(thumb).post();
+                Toast::new(Sign::On, "Instant Replay saved").sub(format!("{name}  ·  {}", length(sec))).thumb(thumb).sound(Sound::Saved).post();
             }
             Err(e) => { log!("save failed: {e}"); Toast::new(Sign::Warn, e).post() }
         }
@@ -194,11 +195,14 @@ fn write_clip(s: &Settings, name: &str, at: i64, lt: &SYSTEMTIME, no: u32) -> st
 struct Recording { time: SYSTEMTIME, name: String, thumb: Image }
 static RECORDING: LazyLock<Mutex<Recording>> = LazyLock::new(|| Mutex::new(Recording { time: SYSTEMTIME::default(), name: String::new(), thumb: Image::default() }));
 static STOPPING: AtomicBool = AtomicBool::new(false);
+static STARTING: AtomicBool = AtomicBool::new(false);
 
 fn stop_recording() {
     if !REC.active() || STOPPING.swap(true, SeqCst) { return }
     std::thread::spawn(|| { let t = VIDEO.grab_thumb(200); lock(&RECORDING).thumb = t; REC.stop() });
 }
+/// A recording is being written to the disk. Worker thread.
+pub fn recording_began() { if STARTING.swap(false, SeqCst) { Toast::new(Sign::Rec, "Recording started").sound(Sound::RecStart).post() } }
 /// A recording file is complete, or `tmp` is empty and there is none. `last` is false when a file ended early (new settings,
 /// sleep) and recording goes on. Worker thread.
 pub fn recording_file(tmp: &str, sec: f64, err: &str, last: bool) {
@@ -208,7 +212,7 @@ pub fn recording_file(tmp: &str, sec: f64, err: &str, last: bool) {
     if let Some(out) = out {
         log!("recorded {out} ({sec:.1} s)");
         if !err.is_empty() { warn(&format!("Recording stopped: {err}"), "Everything up to this point is saved.") }
-        else if last { Toast::new(Sign::Rec, "Recording saved").sub(format!("{name}  ·  {}", length(sec))).thumb(thumb).post() }
+        else if last { Toast::new(Sign::Rec, "Recording saved").sub(format!("{name}  ·  {}", length(sec))).thumb(thumb).sound(Sound::RecSaved).post() }
     } else if tmp.is_empty() { warn(if err.is_empty() { "Nothing was recorded" } else { err }, "") } else { warn("Couldn't move the recording", &format!("It is still at {tmp}")) }
     if last { STOPPING.store(false, SeqCst); send(Cmd::RecDone) }
     post(main_window(), WM_APP_REFRESH, 0, 0);
@@ -224,11 +228,11 @@ pub fn toggle_recording() {
     restart_now();
     let name = capture_name();
     *lock(&RECORDING) = Recording { time: local_time(), name, thumb: Image::default() };
+    STARTING.store(true, SeqCst);
     REC.start(&s.gallery_dir, if state().engine.get() { RING.config() } else { StreamConfig::default() });
     VIDEO.force_key.store(true, Relaxed);
     sync_engine(false); tray(NIM_MODIFY);
     log!("recording: started");
-    Toast::new(Sign::Rec, "Recording started").post();
     sidebar::refresh();
 }
 
@@ -290,7 +294,7 @@ pub fn save_screenshot() {
         match (done, img) {
             (Ok(f), Some(i)) => {
                 log!("screenshot {f} ({}x{}, grab {grab:.0} ms, total {:.0} ms)", i.w, i.h, (now() - t0) as f64 / 1e4);
-                Toast::new(Sign::On, "Screenshot saved").sub(format!("{name}  ·  {} × {}", i.w, i.h)).thumb(shrink(&i, 320)).post();
+                Toast::new(Sign::On, "Screenshot saved").sub(format!("{name}  ·  {} × {}", i.w, i.h)).thumb(shrink(&i, 320)).sound(Sound::Shot).post();
                 post(main_window(), WM_APP_REFRESH, 0, 0);
             }
             (r, _) => warn(&r.err().unwrap_or_default(), ""),

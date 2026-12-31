@@ -4,6 +4,7 @@ use crate::common::*;
 use crate::gfx::*;
 use crate::log;
 use crate::settings::settings;
+use crate::sound::{self, Sound};
 use std::cell::RefCell;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -14,11 +15,13 @@ use windows::core::*;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Sign { On, Off, Saving, Mic, MicOff, Warn, Rec }
-pub struct Toast { text: String, sub: String, sign: Sign, thumb: Image }
+pub struct Toast { text: String, sub: String, sign: Sign, thumb: Image, sound: Option<Sound> }
 impl Toast {
-    pub fn new(sign: Sign, text: impl Into<String>) -> Self { Self { text: text.into(), sub: String::new(), sign, thumb: Image::default() } }
+    pub fn new(sign: Sign, text: impl Into<String>) -> Self { Self { text: text.into(), sub: String::new(), sign, thumb: Image::default(), sound: None } }
     pub fn sub(mut self, s: impl Into<String>) -> Self { self.sub = s.into(); self }
     pub fn thumb(mut self, t: Image) -> Self { self.thumb = t; self }
+    /// For something that was asked for and worked.
+    pub fn sound(mut self, k: Sound) -> Self { self.sound = Some(k); self }
     /// From any thread.
     pub fn post(self) { post_box(main_window(), WM_APP_TOAST, 0, Box::new(self)) }
 }
@@ -110,7 +113,7 @@ pub fn show(m: Box<Toast>) { STATE.with(|s| unsafe {
         s.h = h;
         hide_from_capture(h);
     }
-    let (mon, r) = overlay_monitor();
+    let (mon, r) = notice_monitor();
     s.mon = r;
     s.scale = scale_of(mon);
     let ms = match m.sign { Sign::Warn => 5500, Sign::Saving => 30000, _ if m.thumb.px.is_empty() => 2500, _ => 4000 };
@@ -123,5 +126,6 @@ pub fn show(m: Box<Toast>) { STATE.with(|s| unsafe {
     s.present();
     _ = SetWindowPos(s.h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     SetTimer(Some(s.h), 1, ms, None);
+    if let Some(k) = m.sound { sound::play(k) }
     if screen_taken(mon) { log!("notification can't be seen: the game is in exclusive fullscreen") }
 }) }

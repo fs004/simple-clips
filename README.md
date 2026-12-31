@@ -14,7 +14,9 @@ simple clips is an instant replay, recording and screenshot app for Windows, wri
 - **Stretch to fill**: if you play on a stretched resolution such as 1440x1080, clips and screenshots can be resized to an aspect ratio such as 16:9, so they have no black bars.
 - **Games only, or everything**: Instant Replay runs while a game is open. Turn on Desktop capture under Video to include the desktop and other apps.
 - **Skipped games**: chosen games are not clipped while Desktop capture is off.
-- **Overlay**: change settings and view, rename or delete clips without leaving the game.
+- **Overlay**: change settings and view, rename or delete clips without leaving the game. It can only be displayed over games in borderless fullscreen or a window, see [Fullscreen games](#fullscreen-games).
+- **Notifications**: show when something is saved, starts or stops. If a game is in Fullscreen, they appear on your second monitor.
+- **Sound effects**: a short sound plays with the notification when a clip, recording or screenshot is saved, a recording starts, or Instant Replay is turned on or off. The sounds are left out of clips and recordings, and can be turned off under General.
 - **Hardware encoding**: AV1, HEVC or H.264, depending on what the graphics card supports.
 - **Updates**: checks GitHub for new versions and installs them when you click Update. Automatic checks can be turned off.
 
@@ -50,13 +52,22 @@ To uninstall, open Settings > Apps > Installed apps in Windows. Your clips are k
 
 They can be changed or cleared in the overlay under Shortcuts. While simple clips is running, other apps don't receive these keys.
 
+## Fullscreen games
+
+Clips, recordings, screenshots and shortcuts work in every display mode. The overlay can only be displayed over games in borderless fullscreen (also called windowed fullscreen) or a window.
+
+If a game is in Fullscreen:
+
+- Opening the overlay minimizes the game. Esc closes the overlay and goes back to the game. Closing it any other way leaves the game minimized.
+- Notifications appear on your second monitor. With one monitor they are not visible, but the sounds still play.
+
 ## Files and settings
 
 Clips are saved to `Videos\simple clips`, in a folder for each game. The replay buffer is kept in Windows' temp folder. Both locations can be changed under Disk.
 
 Settings are stored in `settings.ini` and problems are logged to `simple clips.log`, both next to the program.
 
-[Details](docs/details.md) covers file names, fullscreen games, screen sharing and the command line.
+[Details](docs/details.md) covers file names, screen sharing and the command line.
 
 ## Building from source
 
