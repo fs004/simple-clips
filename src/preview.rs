@@ -153,6 +153,15 @@ fn seek(t: f64, rough: bool) {
     });
     if let Some(f) = f { f() }
 }
+/// Follows what the engine really does, and says if that was a change. It goes on by itself when a clip that reached its end is
+/// moved back: without this the sound plays on while the picture stands still.
+fn sync() -> bool {
+    let (s, Some(e)) = (s(), eng()) else { return false };
+    if s.failed.get() || unsafe { e.IsSeeking() }.as_bool() { return false }
+    let (ended, paused) = unsafe { (e.IsEnded().as_bool(), e.IsPaused().as_bool()) };
+    let was = (s.ended.replace(ended), s.playing.replace(!ended && !paused));
+    was != (s.ended.get(), s.playing.get())
+}
 fn play_pause() {
     let f = queued(|| {
         let (s, Some(e)) = (s(), eng()) else { return };
@@ -486,11 +495,11 @@ fn engine_event(e: i32) {
             show_info();
             if s.resume.get() > 0. { seek(s.resume.get(), false) } else { if s.resume.get() == 0. && s.resume_play.get() { play_pause() } s.resume.set(-1.) }
         }
-        MF_MEDIA_ENGINE_EVENT_SEEKED => if s.resume.get() > 0. { s.resume.set(-1.); if s.resume_play.get() { play_pause() } },
-        MF_MEDIA_ENGINE_EVENT_ENDED => { s.playing.set(false); s.ended.set(true) }
+        MF_MEDIA_ENGINE_EVENT_SEEKED => if s.resume.get() > 0. { s.resume.set(-1.); if s.resume_play.get() { play_pause() } } else { sync(); },
+        MF_MEDIA_ENGINE_EVENT_ENDED => { sync(); }
         MF_MEDIA_ENGINE_EVENT_ERROR => { s.failed.set(true); s.playing.set(false); s.resume.set(-1.) }
         MF_MEDIA_ENGINE_EVENT_FIRSTFRAMEREADY | MF_MEDIA_ENGINE_EVENT_LOADEDDATA => {}
-        _ => return,
+        _ => if !sync() { return }, // it tells the time a few times a second while it plays
     }
     wake(500); refresh();
 }
